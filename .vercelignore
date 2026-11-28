@@ -1,0 +1,5 @@
+local-server
+scratch
+.venv*
+*.log
+.DS_Store
