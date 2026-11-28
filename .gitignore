@@ -31,3 +31,8 @@ server/.env
 *.sw?
 .vercel
 .env*
+
+# Local AI video virtual environments & cloned model engines
+local-server/.venv-video/
+local-server/engines/
+local-server/**/__pycache__/

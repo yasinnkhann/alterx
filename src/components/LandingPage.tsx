@@ -33,9 +33,13 @@ interface LandingPageProps {
 }
 
 const SAMPLE_BEFORE_URL =
-  "https://res.cloudinary.com/dwbhfydeg/image/upload/c_fill,w_600,h_750,g_auto/samples/people/smiling-man.jpg";
+  "https://res.cloudinary.com/dwbhfydeg/image/upload/c_fill,w_600,h_750,g_auto/alterx_portrait_aesthetic_girl.jpg";
 const SAMPLE_AFTER_URL =
-  "https://res.cloudinary.com/dwbhfydeg/image/upload/e_gen_background_replace:prompt_modern%20corporate%20executive%20office%20with%20bookshelves%20and%20professional%20soft%20portrait%20lighting%20bokeh/c_fill,w_600,h_750,g_auto/f_auto/q_auto/samples/people/smiling-man.jpg";
+  "https://res.cloudinary.com/dwbhfydeg/image/upload/e_gen_background_replace:prompt_modern%20luxury%20penthouse%20loft%20with%20warm%20golden%20hour%20sunlight%20and%20soft%20bokeh/c_fill,w_600,h_750,g_auto/f_auto/q_auto/alterx_portrait_aesthetic_girl.jpg";
+const SAMPLE_OFFICE_URL =
+  "https://res.cloudinary.com/dwbhfydeg/image/upload/e_gen_background_replace:prompt_modern%20corporate%20executive%20office%20with%20warm%20bookshelves%20and%20professional%20soft%20portrait%20lighting%20bokeh/c_fill,w_600,h_750,g_auto/f_auto/q_auto/alterx_portrait_aesthetic_girl.jpg";
+const SAMPLE_STUDIO_URL =
+  "https://res.cloudinary.com/dwbhfydeg/image/upload/e_gen_background_replace:prompt_minimalist%20neutral%20grey%20photo%20studio%20backdrop%20soft%20rim%20lighting/c_fill,w_600,h_750,g_auto/f_auto/q_auto/alterx_portrait_aesthetic_girl.jpg";
 
 interface ShowcaseCardItem {
   id: string;
@@ -56,20 +60,18 @@ const SHOWCASE_CARDS: ShowcaseCardItem[] = [
     badge: "Backdrop AI",
     imageUrl: SAMPLE_AFTER_URL,
     fallbackUrl: SAMPLE_BEFORE_URL,
-    sampleId: "portrait-man",
+    sampleId: "portrait-female",
     presetId: "corporate-executive",
   },
   {
     id: "object-replace",
-    title: "Replace Objects & Outfits",
-    tagline: "Swap shirts to blazers, furniture, or props while locking facial identity",
-    badge: "Replace AI",
-    imageUrl:
-      "https://res.cloudinary.com/dwbhfydeg/image/upload/e_gen_replace:from_shirt;to_tailored%20charcoal%20grey%20wool%20blazer%20jacket%20with%20crisp%20white%20dress%20shirt/c_fill,w_600,h_750,g_auto/f_auto/q_auto/samples/people/smiling-man.jpg",
-    fallbackUrl:
-      "https://res.cloudinary.com/dwbhfydeg/image/upload/e_gen_background_replace:prompt_minimalist%20neutral%20grey%20photo%20studio%20backdrop%20soft%20rim%20lighting/c_fill,w_600,h_750,g_auto/f_auto/q_auto/samples/people/smiling-man.jpg",
-    sampleId: "portrait-man",
-    presetId: "executive-blazer",
+    title: "Executive & Studio Sets",
+    tagline: "Swap backdrops to executive suites, warm bookshelves, or clean studio grey",
+    badge: "Studio AI",
+    imageUrl: SAMPLE_OFFICE_URL,
+    fallbackUrl: SAMPLE_STUDIO_URL,
+    sampleId: "portrait-female",
+    presetId: "corporate-executive",
   },
   {
     id: "product-studio",

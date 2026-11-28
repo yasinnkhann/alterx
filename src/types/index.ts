@@ -14,11 +14,21 @@ export interface CloudinaryUploadResult {
 
 export type UploadStatus = "idle" | "uploading" | "success" | "error";
 
+export type StudioMode = "photo" | "motion";
+
 export type EditEngine = "local" | "cloud";
 
 export type LocalModelId = "flux2-klein-4b" | "qwen-2.1-turbo";
 
-export type LocalOperation = "edit" | "upscale" | "cutout";
+export type LocalOperation =
+  | "edit"
+  | "upscale"
+  | "cutout"
+  | "animate_portrait"
+  | "animate_camera"
+  | "video_generate"
+  | "video_clip"
+  | "faceless_short";
 
 export type LocalStyleMode =
   | ""
@@ -175,7 +185,14 @@ export interface LocalReferenceImage {
 export interface LocalGalleryItem {
   id: string;
   filename: string;
+  mediaType?: "image" | "video";
   imageUrl: string;
+  videoUrl?: string;
+  thumbUrl?: string;
+  duration?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
   createdAt: number;
   prompt: string;
   negativePrompt?: string;
@@ -205,6 +222,74 @@ export interface LocalModelInfo {
   supportsMultiImage?: boolean;
 }
 
+export interface PortraitPresetInfo {
+  id: string;
+  name: string;
+  description: string;
+  filename: string;
+}
+
+export interface CinematicVideoModelInfo {
+  id: CinematicModelId;
+  name: string;
+  description: string;
+  supportsI2V: boolean;
+  supportsT2V: boolean;
+  ramGbEstimate: string;
+  diskGbEstimate: string;
+  recommendedFor16Gb: boolean;
+  cached: boolean;
+}
+
+export interface KokoroVoiceInfo {
+  id: string;
+  name: string;
+  style: string;
+}
+
+export interface BgmPresetInfo {
+  id: BgmPresetId;
+  name: string;
+  mood: string;
+}
+
+export interface LocalVideoCapabilities {
+  ffmpeg: {
+    installed: boolean;
+    path?: string | null;
+    version?: string | null;
+    hasLibass: boolean;
+    hasDrawtext: boolean;
+    hasVideoToolbox: boolean;
+  };
+  whisper: {
+    installed: boolean;
+    defaultModel: string;
+    cachedModels: string[];
+  };
+  portrait: {
+    installed: boolean;
+    weightsCached: boolean;
+    presets: PortraitPresetInfo[];
+  };
+  cinematic: {
+    installed: boolean;
+    models: CinematicVideoModelInfo[];
+  };
+  ytDlp?: {
+    installed: boolean;
+  };
+  tts?: {
+    installed: boolean;
+    engine: string;
+    voices: KokoroVoiceInfo[];
+  };
+  bgmPresets?: BgmPresetInfo[];
+  facelessReady?: boolean;
+  ramGb?: number;
+  diskFreeGb?: number;
+}
+
 export interface LocalAiHealth {
   ok: boolean;
   mfluxInstalled: boolean;
@@ -219,6 +304,7 @@ export interface LocalAiHealth {
     models: string[];
   };
   busy: boolean;
+  video?: LocalVideoCapabilities;
 }
 
 export interface LocalEditJobStatus {
@@ -232,6 +318,8 @@ export interface LocalEditJobStatus {
     | "generating"
     | "verifying"
     | "decoding"
+    | "transcribing"
+    | "rendering"
     | "done"
     | "error"
     | "cancelled";
@@ -244,8 +332,155 @@ export interface LocalEditJobStatus {
   elapsed: number;
   logs: string[];
   imageDataUrl?: string | null;
+  videoUrl?: string | null;
+  thumbUrl?: string | null;
+  duration?: number | null;
+  width?: number | null;
+  height?: number | null;
+  transcript?: TranscriptResult | null;
+  videoMeta?: UploadedVideoMeta | null;
+  batchResults?: LocalGalleryItem[] | null;
   galleryItem?: LocalGalleryItem | null;
   error?: string | null;
+}
+
+export type MotionTab = "clipper" | "faceless" | "animate";
+
+export type AnimateEngineMode = "fast_portrait" | "cinematic_ai" | "camera_25d";
+
+export type CinematicModelId = "wan2.1-1.3b-q4" | "ltx-2-q4";
+
+export type CameraMotionPreset =
+  | "dolly_in"
+  | "dolly_out"
+  | "pan_right"
+  | "pan_left"
+  | "orbit_breathe";
+
+export type CaptionPresetId =
+  | "hormozi"
+  | "minimal"
+  | "neon"
+  | "karaoke"
+  | "none";
+
+export type CaptionPosition = "bottom" | "center" | "top";
+
+export type SmartCropMode =
+  | "smart_face"
+  | "split_screen"
+  | "center"
+  | "top"
+  | "original";
+
+export type BgmPresetId =
+  | "none"
+  | "lofi_chill"
+  | "dark_suspense"
+  | "upbeat_pulse"
+  | "cinematic_ambient";
+
+export type FacelessVisualStyle =
+  | "cinematic_noir"
+  | "photoreal_doc"
+  | "vibrant_3d"
+  | "historical_oil"
+  | "cyberpunk_neon"
+  | "anime_studio";
+
+export interface UploadedAudioMeta {
+  audioId: string;
+  filename: string;
+  sizeBytes: number;
+}
+
+export interface YouTubeUploadKit {
+  titles: string[];
+  description: string;
+  hashtags: string[];
+  pinnedComment: string;
+}
+
+export interface FacelessScene {
+  id: string;
+  narration: string;
+  visualPrompt: string;
+  cameraMotion: CameraMotionPreset;
+  customImageDataUrl?: string;
+  customImageName?: string;
+}
+
+export interface FacelessPlan {
+  title: string;
+  hookBanner: string;
+  scenes: FacelessScene[];
+  youtubeKit: YouTubeUploadKit;
+}
+
+export type VideoAspectPreset = "9:16" | "1:1" | "4:5" | "16:9" | "original";
+
+export type CloudVideoFilter =
+  | "none"
+  | "enhance"
+  | "vivid"
+  | "bw"
+  | "warm";
+
+export interface UploadedVideoMeta {
+  videoId: string;
+  filename: string;
+  title?: string;
+  uploader?: string;
+  duration: number;
+  width: number;
+  height: number;
+  fps: number;
+  hasAudio: boolean;
+  sizeBytes: number;
+  previewUrl: string;
+}
+
+export interface TranscriptWord {
+  word: string;
+  start: number;
+  end: number;
+}
+
+export interface TranscriptSegment {
+  id: number;
+  start: number;
+  end: number;
+  text: string;
+  words: TranscriptWord[];
+}
+
+export interface TranscriptResult {
+  text: string;
+  language: string;
+  model: string;
+  duration: number;
+  segments: TranscriptSegment[];
+}
+
+export interface HighlightClipSuggestion {
+  id: string;
+  title: string;
+  start: number;
+  end: number;
+  hookScore: number;
+  reason: string;
+}
+
+export interface SampleVideoItem {
+  id: string;
+  label: string;
+  category: string;
+  publicId: string;
+  secureUrl: string;
+  duration: number;
+  width: number;
+  height: number;
+  sampleCaptions: TranscriptSegment[];
 }
 
 export interface MicroTuningSettings {

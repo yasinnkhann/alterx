@@ -159,7 +159,11 @@ export function useStudio() {
       try {
         const health = await checkLocalAiHealth();
         setLocalHealth(health);
-        if (health?.ok && health.mfluxInstalled) {
+        const hasAnyLocalEngine = Boolean(
+          health?.ok &&
+            (health.mfluxInstalled || health.video?.ffmpeg?.installed),
+        );
+        if (hasAnyLocalEngine && health) {
           writeLocalKnown();
           setGalleryDir(health.galleryDir);
           void refreshGallery();
@@ -177,7 +181,9 @@ export function useStudio() {
 
   const tryConnectLocal = useCallback(async (): Promise<boolean> => {
     const health = await refreshLocalHealth({ switchToLocal: true });
-    return Boolean(health?.ok && health.mfluxInstalled);
+    return Boolean(
+      health?.ok && (health.mfluxInstalled || health.video?.ffmpeg?.installed),
+    );
   }, [refreshLocalHealth]);
 
   useEffect(() => {
@@ -186,7 +192,10 @@ export function useStudio() {
     checkLocalAiHealth().then((health) => {
       if (!active) return;
       setLocalHealth(health);
-      if (health?.ok && health.mfluxInstalled) {
+      if (
+        health?.ok &&
+        (health.mfluxInstalled || health.video?.ffmpeg?.installed)
+      ) {
         setEngine("local");
         setGalleryDir(health.galleryDir);
         void refreshGallery();

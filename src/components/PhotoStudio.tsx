@@ -51,6 +51,7 @@ import {
   Expand,
   Eye,
   EyeOff,
+  Film,
   HelpCircle,
   Image as ImageIcon,
   ImagePlus,
@@ -180,6 +181,9 @@ interface PhotoStudioProps {
   onAddToHistory: (item: Omit<EditHistoryItem, "id" | "timestamp">) => void;
   onRestoreHistory: (item: EditHistoryItem) => void;
   onRemoveHistory: (id: string) => void;
+
+  // Cross-mode Motion handoff
+  onSendToMotion?: (imageUrl: string, label?: string) => void;
 }
 
 const LOCAL_STYLE_OPTIONS: Array<{ id: LocalStyleMode; label: string }> = [
@@ -299,6 +303,7 @@ export function PhotoStudio({
   onAddToHistory,
   onRestoreHistory,
   onRemoveHistory,
+  onSendToMotion,
 }: PhotoStudioProps) {
   const [viewMode, setViewMode] = useState<
     "slider" | "result" | "side" | "linkedin"
@@ -600,6 +605,25 @@ export function PhotoStudio({
             </span>
             Profile Mockup
           </button>
+
+          {onSendToMotion && activeResultUrl && (
+            <button
+              type="button"
+              onClick={() =>
+                onSendToMotion(
+                  activeResultUrl,
+                  localLastPrompt
+                    ? localLastPrompt.slice(0, 32)
+                    : "Photo Studio Edit",
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer border border-purple-500/40 bg-gradient-to-r from-indigo-600/30 to-purple-600/30 text-purple-100 hover:from-indigo-600/50 hover:to-purple-600/50"
+              title="Send this photo directly to Motion mode to animate it"
+            >
+              <Film className="h-3.5 w-3.5 text-purple-300" />
+              Animate →
+            </button>
+          )}
         </div>
       </div>
 

@@ -2,8 +2,24 @@ import { Suspense, lazy, useState } from "react";
 import { LandingPage } from "../components/LandingPage";
 import { PhotoStudio } from "../components/PhotoStudio";
 import { useStudio } from "../hooks/use-studio";
-import { Cpu, Images, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { useMotion } from "../hooks/use-motion";
+import type { StudioMode } from "../types";
+import {
+  Camera,
+  Cpu,
+  Film,
+  Images,
+  Loader2,
+  RefreshCw,
+  Sparkles,
+} from "lucide-react";
 import { cn } from "../lib/utils";
+
+const MotionStudio = lazy(() =>
+  import("../components/MotionStudio").then((m) => ({
+    default: m.MotionStudio,
+  })),
+);
 
 const LocalGalleryModal = lazy(() =>
   import("../components/LocalGalleryModal").then((m) => ({
@@ -19,10 +35,23 @@ const LocalSetupModal = lazy(() =>
 
 export default function Home() {
   const studio = useStudio();
+  const [studioMode, setStudioMode] = useState<StudioMode>("photo");
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [setupModalOpen, setSetupModalOpen] = useState(false);
+
+  const motion = useMotion({
+    engine: studio.engine,
+    localHealth: studio.localHealth,
+    soundAlertsEnabled: studio.soundAlertsEnabled,
+    onGalleryUpdated: () => {
+      void studio.refreshGallery();
+    },
+  });
+
   const localConnected = Boolean(
-    studio.localHealth?.ok && studio.localHealth.mfluxInstalled,
+    studio.localHealth?.ok &&
+      (studio.localHealth.mfluxInstalled ||
+        studio.localHealth.video?.ffmpeg?.installed),
   );
 
   const handleReset = () => {
@@ -35,6 +64,7 @@ export default function Home() {
       return;
     }
     studio.resetStudio();
+    setStudioMode("photo");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -66,13 +96,26 @@ export default function Home() {
     }
   };
 
+  const handleSendPhotoToMotion = (imageUrl: string, label?: string) => {
+    motion.loadPhotoForAnimation(imageUrl, label || "Photo Studio Edit");
+    setStudioMode("motion");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0a0a0f]/85 backdrop-blur-md px-4 sm:px-6 py-3.5 flex items-center justify-between">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0a0a0f]/85 backdrop-blur-md px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+        {/* Left: Brand Logo */}
         <button
           type="button"
-          onClick={studio.hasPhoto ? handleReset : undefined}
-          className="flex items-center gap-2.5 text-left cursor-pointer group"
+          onClick={() => {
+            if (studioMode === "motion") {
+              setStudioMode("photo");
+            } else if (studio.hasPhoto) {
+              handleReset();
+            }
+          }}
+          className="flex items-center gap-2.5 text-left cursor-pointer group shrink-0"
         >
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500/20 to-purple-500/20 text-indigo-400 border border-indigo-500/30 group-hover:border-indigo-400/50 transition">
             <Sparkles className="h-4 w-4 text-indigo-400 group-hover:rotate-12 transition-transform duration-300" />
@@ -84,17 +127,58 @@ export default function Home() {
           </div>
         </button>
 
-        <div className="flex items-center gap-2">
+        {/* Center: Photo | Motion Mode Switcher */}
+        <nav
+          aria-label="Studio Mode"
+          className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1"
+        >
+          <button
+            type="button"
+            onClick={() => setStudioMode("photo")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg px-3 sm:px-4 py-1.5 text-xs font-semibold transition cursor-pointer",
+              studioMode === "photo"
+                ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/25"
+                : "text-white/65 hover:text-white hover:bg-white/5",
+            )}
+          >
+            <Camera className="h-3.5 w-3.5" />
+            <span>Photo</span>
+            {studio.isLocalGenerating && studioMode !== "photo" && (
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStudioMode("motion")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg px-3 sm:px-4 py-1.5 text-xs font-semibold transition cursor-pointer",
+              studioMode === "motion"
+                ? "bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md shadow-purple-600/25"
+                : "text-white/65 hover:text-white hover:bg-white/5",
+            )}
+          >
+            <Film className="h-3.5 w-3.5" />
+            <span>Motion</span>
+            {motion.isAnyMotionJobRunning && studioMode !== "motion" && (
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            )}
+          </button>
+        </nav>
+
+        {/* Right: Library, Local Mac AI Pill, New Photo */}
+        <div className="flex items-center gap-2 shrink-0">
           {/* Persistent Local Studio Library Button */}
           {localConnected && (
             <button
               type="button"
               onClick={handleOpenGallery}
               className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20 transition cursor-pointer"
-              title="Open auto-saved local studio renders from ~/Pictures/Alterx"
+              title="Open auto-saved local studio photos & MP4 videos from ~/Pictures/Alterx"
             >
               <Images className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Library</span>
+              <span className="hidden sm:inline">Library</span>
               <span className="rounded-full bg-black/35 px-1.5 py-0.5 text-[10px] font-mono text-emerald-300">
                 {studio.galleryItems.length ||
                   studio.localHealth?.galleryCount ||
@@ -116,7 +200,7 @@ export default function Home() {
             )}
             title={
               localConnected
-                ? "Connected to Local Mac AI — click for hardware status"
+                ? "Connected to Local Mac AI — click for hardware & video engine status"
                 : "Click to connect or set up unlimited $0 Local Mac AI"
             }
           >
@@ -127,12 +211,8 @@ export default function Home() {
             ) : (
               <Cpu className="h-3.5 w-3.5 text-emerald-400" />
             )}
-            <span className="hidden xs:inline">
-              {studio.checkingLocal
-                ? "Checking Mac..."
-                : localConnected
-                  ? "Local Mac AI"
-                  : "Local Mac AI"}
+            <span className="hidden md:inline">
+              {studio.checkingLocal ? "Checking Mac..." : "Local Mac AI"}
             </span>
             {localConnected && (
               <span className="rounded-full bg-emerald-400/20 px-1.5 py-0.2 text-[9px] font-semibold uppercase tracking-wider text-emerald-200">
@@ -141,20 +221,45 @@ export default function Home() {
             )}
           </button>
 
-          {studio.hasPhoto && (
+          {studioMode === "photo" && studio.hasPhoto && (
             <button
               type="button"
               onClick={handleReset}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-white/90 hover:bg-white/10 hover:text-white transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-white/90 hover:bg-white/10 hover:text-white transition cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5 text-indigo-400" />
-              New Photo
+              <span className="hidden sm:inline">New Photo</span>
             </button>
           )}
         </div>
       </header>
 
-      {!studio.hasPhoto ? (
+      {studioMode === "motion" ? (
+        <Suspense
+          fallback={
+            <div className="flex min-h-[60vh] items-center justify-center text-xs text-white/60 gap-2">
+              <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+              Loading Motion Studio...
+            </div>
+          }
+        >
+          <MotionStudio
+            motion={motion}
+            engine={studio.engine}
+            onEngineChange={studio.setEngine}
+            localHealth={studio.localHealth}
+            checkingLocal={studio.checkingLocal}
+            photoStudioImageUrl={studio.activeResultUrl}
+            onTryConnectLocal={handleTryConnectLocal}
+            onOpenSetupModal={() => setSetupModalOpen(true)}
+            onOpenThumbnailInPhotoStudio={(item) => {
+              studio.loadGalleryItemIntoStudio(item);
+              setStudioMode("photo");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          />
+        </Suspense>
+      ) : !studio.hasPhoto ? (
         <LandingPage
           uploadStatus={studio.uploadStatus}
           uploadError={studio.uploadError}
@@ -253,6 +358,7 @@ export default function Home() {
           onAddToHistory={studio.addToHistory}
           onRestoreHistory={studio.restoreHistoryItem}
           onRemoveHistory={studio.removeHistoryItem}
+          onSendToMotion={handleSendPhotoToMotion}
         />
       )}
 
@@ -265,7 +371,25 @@ export default function Home() {
             canAddAsReference={studio.hasPhoto}
             onRefresh={studio.refreshGallery}
             onOpenFolder={studio.openGalleryInFinder}
-            onLoadItem={studio.loadGalleryItemIntoStudio}
+            onLoadItem={(item) => {
+              studio.loadGalleryItemIntoStudio(item);
+              setStudioMode("photo");
+            }}
+            onAnimatePhoto={(item) =>
+              handleSendPhotoToMotion(
+                item.imageUrl,
+                item.prompt.slice(0, 32) || item.filename,
+              )
+            }
+            onOpenVideoInClipper={(item) => {
+              if (item.videoUrl) {
+                void motion.sendVideoUrlToClipper(
+                  item.videoUrl,
+                  item.prompt.slice(0, 32) || item.filename,
+                );
+                setStudioMode("motion");
+              }
+            }}
             onAddAsReference={(item) =>
               studio.addLocalReferenceFromUrl(
                 item.prompt.slice(0, 24) || item.filename,

@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="$HOME/.local/bin:/opt/homebrew/opt/ffmpeg-full/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 echo "==========================================="
 echo "  ✦ Alterx Local Mac AI Quickstart Engine  "

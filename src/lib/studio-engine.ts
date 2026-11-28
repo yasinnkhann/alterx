@@ -29,14 +29,44 @@ import type {
 
 export const SAMPLE_PHOTOS: SamplePhoto[] = [
   {
-    id: "portrait-man",
-    label: "Portrait Selfie",
+    id: "portrait-female",
+    label: "Aesthetic Muse",
     category: "Portrait",
-    publicId: "samples/people/smiling-man",
+    publicId: "alterx_portrait_aesthetic_girl",
     secureUrl:
-      "https://res.cloudinary.com/dwbhfydeg/image/upload/samples/people/smiling-man.jpg",
-    width: 849,
-    height: 565,
+      "https://res.cloudinary.com/dwbhfydeg/image/upload/v1795905760/alterx_portrait_aesthetic_girl.jpg",
+    width: 1200,
+    height: 1500,
+    suggestedPrompts: [
+      "Transport to a luxury sunlit penthouse loft overlooking the city with warm golden hour bokeh",
+      "Put me in a modern executive office with warm walnut bookshelves",
+      "Clean neutral grey photo studio backdrop with crisp rim lighting",
+    ],
+  },
+  {
+    id: "portrait-editorial",
+    label: "Editorial Glow",
+    category: "Portrait",
+    publicId: "alterx_portrait_female_aesthetic",
+    secureUrl:
+      "https://res.cloudinary.com/dwbhfydeg/image/upload/v1795905223/alterx_portrait_female_aesthetic.jpg",
+    width: 1200,
+    height: 1500,
+    suggestedPrompts: [
+      "Change background to a modern sunlit designer loft with warm bokeh",
+      "Turn this into a high-fashion editorial magazine cover shoot",
+      "Add subtle golden hour rim lighting and cinematic film grain",
+    ],
+  },
+  {
+    id: "portrait-man",
+    label: "Studio Male",
+    category: "Portrait",
+    publicId: "alterx_portrait_male_aesthetic",
+    secureUrl:
+      "https://res.cloudinary.com/dwbhfydeg/image/upload/v1795905219/alterx_portrait_male_aesthetic.jpg",
+    width: 1200,
+    height: 1500,
     suggestedPrompts: [
       "Replace the shirt with a tailored charcoal wool blazer",
       "Put me in a modern executive office with warm bookshelves",

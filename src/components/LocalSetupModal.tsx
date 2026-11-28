@@ -249,10 +249,104 @@ export function LocalSetupModal({
                 <span className="rounded-full border border-white/10 bg-black/30 px-2.5 py-1">
                   Saved Library:{" "}
                   <strong className="text-white">
-                    {localHealth?.galleryCount ?? 0} photos
+                    {localHealth?.galleryCount ?? 0} items
                   </strong>
                 </span>
+                {localHealth?.video?.ramGb && (
+                  <span className="rounded-full border border-white/10 bg-black/30 px-2.5 py-1">
+                    Unified RAM:{" "}
+                    <strong className="text-white">
+                      {localHealth.video.ramGb} GB
+                    </strong>
+                  </span>
+                )}
               </div>
+
+              {localHealth?.video && (
+                <div className="rounded-xl border border-white/10 bg-black/30 p-3 text-left space-y-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-white/50">
+                    Motion Video Engines
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                    <div className="flex items-center justify-between rounded-lg bg-white/[0.03] px-2.5 py-1.5 border border-white/5">
+                      <span className="text-white/70">FFmpeg</span>
+                      <span
+                        className={
+                          localHealth.video.ffmpeg.installed
+                            ? "text-emerald-300 font-medium"
+                            : "text-red-300"
+                        }
+                      >
+                        {localHealth.video.ffmpeg.installed
+                          ? localHealth.video.ffmpeg.hasLibass
+                            ? "Ready (libass)"
+                            : "Basic"
+                          : "Missing"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg bg-white/[0.03] px-2.5 py-1.5 border border-white/5">
+                      <span className="text-white/70">mlx-whisper</span>
+                      <span
+                        className={
+                          localHealth.video.whisper.installed
+                            ? "text-emerald-300 font-medium"
+                            : "text-white/40"
+                        }
+                      >
+                        {localHealth.video.whisper.installed ? "Ready" : "Not installed"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg bg-white/[0.03] px-2.5 py-1.5 border border-white/5">
+                      <span className="text-white/70">LivePortrait</span>
+                      <span
+                        className={
+                          localHealth.video.portrait.installed
+                            ? "text-emerald-300 font-medium"
+                            : "text-white/40"
+                        }
+                      >
+                        {localHealth.video.portrait.installed ? "Ready" : "Not installed"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg bg-white/[0.03] px-2.5 py-1.5 border border-white/5">
+                      <span className="text-white/70">mlx-video</span>
+                      <span
+                        className={
+                          localHealth.video.cinematic.installed
+                            ? "text-indigo-300 font-medium"
+                            : "text-white/40"
+                        }
+                      >
+                        {localHealth.video.cinematic.installed ? "Ready" : "Not installed"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg bg-white/[0.03] px-2.5 py-1.5 border border-white/5">
+                      <span className="text-white/70">Kokoro Voice</span>
+                      <span
+                        className={
+                          localHealth.video.tts?.installed
+                            ? "text-emerald-300 font-medium"
+                            : "text-white/40"
+                        }
+                      >
+                        {localHealth.video.tts?.installed ? "Ready (82M MLX)" : "Not installed"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg bg-white/[0.03] px-2.5 py-1.5 border border-white/5">
+                      <span className="text-white/70">Link Importer</span>
+                      <span
+                        className={
+                          localHealth.video.ytDlp?.installed
+                            ? "text-emerald-300 font-medium"
+                            : "text-white/40"
+                        }
+                      >
+                        {localHealth.video.ytDlp?.installed ? "Ready (yt-dlp)" : "Not installed"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
               <div className="pt-1">
                 <button
                   type="button"
