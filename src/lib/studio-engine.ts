@@ -44,6 +44,21 @@ export const SAMPLE_PHOTOS: SamplePhoto[] = [
     ],
   },
   {
+    id: "portrait-beauty",
+    label: "Radiant Beauty",
+    category: "Portrait",
+    publicId: "alterx_portrait_beauty_female",
+    secureUrl:
+      "https://res.cloudinary.com/dwbhfydeg/image/upload/v1795905755/alterx_portrait_beauty_female.jpg",
+    width: 1200,
+    height: 1500,
+    suggestedPrompts: [
+      "Swap top for a tailored modern charcoal blazer jacket",
+      "Put me in a sunlit modern executive corner office with warm bokeh",
+      "Turn into a high-fashion editorial magazine cover",
+    ],
+  },
+  {
     id: "portrait-editorial",
     label: "Editorial Glow",
     category: "Portrait",

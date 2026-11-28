@@ -37,9 +37,9 @@ const SAMPLE_BEFORE_URL =
 const SAMPLE_AFTER_URL =
   "https://res.cloudinary.com/dwbhfydeg/image/upload/e_gen_background_replace:prompt_modern%20luxury%20penthouse%20loft%20with%20warm%20golden%20hour%20sunlight%20and%20soft%20bokeh/c_fill,w_600,h_750,g_auto/f_auto/q_auto/alterx_portrait_aesthetic_girl.jpg";
 const WARDROBE_BEFORE_URL =
-  "https://res.cloudinary.com/dwbhfydeg/image/upload/c_fill,w_600,h_750,g_auto/alterx_portrait_male_aesthetic.jpg";
+  "https://res.cloudinary.com/dwbhfydeg/image/upload/c_fill,w_600,h_750,g_auto/alterx_portrait_beauty_female.jpg";
 const WARDROBE_AFTER_URL =
-  "https://res.cloudinary.com/dwbhfydeg/image/upload/e_gen_replace:from_shirt;to_tailored%20charcoal%20grey%20wool%20blazer%20jacket%20with%20crisp%20white%20dress%20shirt/c_fill,w_600,h_750,g_auto/f_auto/q_auto/alterx_portrait_male_aesthetic.jpg";
+  "https://res.cloudinary.com/dwbhfydeg/image/upload/e_gen_replace:from_shirt;to_tailored%20charcoal%20grey%20wool%20blazer%20jacket/c_fill,w_600,h_750,g_auto/f_auto/q_auto/alterx_portrait_beauty_female.jpg";
 
 interface ShowcaseCardItem {
   id: string;
@@ -66,11 +66,11 @@ const SHOWCASE_CARDS: ShowcaseCardItem[] = [
   {
     id: "wardrobe-swap",
     title: "Wardrobe & Fashion Swap",
-    tagline: "Swap casual shirts to tailored blazers, suits, or chic outfits while locking identity",
+    tagline: "Swap casual tops to tailored blazers, jackets, or chic outfits while locking identity",
     badge: "Wardrobe AI",
     imageUrl: WARDROBE_AFTER_URL,
     fallbackUrl: WARDROBE_BEFORE_URL,
-    sampleId: "portrait-man",
+    sampleId: "portrait-beauty",
     presetId: "executive-blazer",
   },
   {
