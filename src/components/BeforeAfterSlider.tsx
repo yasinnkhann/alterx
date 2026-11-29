@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback } from "react";
 import { ChevronsLeftRight, Sparkles } from "lucide-react";
+import { cn } from "../lib/utils";
 
 interface BeforeAfterSliderProps {
   beforeImageUrl: string;
@@ -10,6 +11,7 @@ interface BeforeAfterSliderProps {
   className?: string;
   afterStyle?: React.CSSProperties;
   afterOverlay?: React.ReactNode;
+  fit?: "cover" | "contain";
 }
 
 export function BeforeAfterSlider({
@@ -21,6 +23,7 @@ export function BeforeAfterSlider({
   className = "",
   afterStyle,
   afterOverlay,
+  fit = "contain",
 }: BeforeAfterSliderProps) {
   const [sliderPosition, setSliderPosition] = useState(50);
   const [isDragging, setIsDragging] = useState(false);
@@ -76,13 +79,24 @@ export function BeforeAfterSlider({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      className={`relative aspect-[4/5] w-full max-w-md mx-auto overflow-hidden rounded-2xl select-none touch-none shadow-2xl border border-white/10 cursor-ew-resize focus:outline-none focus:ring-2 focus:ring-indigo-500 ${className}`}
+      className={cn(
+        "relative mx-auto overflow-hidden rounded-2xl select-none touch-none shadow-2xl border border-white/10 cursor-ew-resize focus:outline-none focus:ring-2 focus:ring-indigo-500",
+        fit === "cover"
+          ? "aspect-[4/5] w-full max-w-md"
+          : "w-fit max-w-2xl max-h-[600px]",
+        className,
+      )}
     >
       {/* BASE LAYER: Before Image (visible on left) */}
       <img
         src={beforeImageUrl}
         alt={beforeAlt}
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        className={cn(
+          "pointer-events-none select-none",
+          fit === "cover"
+            ? "absolute inset-0 h-full w-full object-cover"
+            : "block max-h-[600px] w-auto max-w-full object-contain mx-auto",
+        )}
         loading="eager"
       />
 
@@ -94,7 +108,10 @@ export function BeforeAfterSlider({
         <img
           src={afterImageUrl}
           alt={afterAlt}
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+          className={cn(
+            "pointer-events-none absolute inset-0 h-full w-full select-none",
+            fit === "cover" ? "object-cover" : "object-contain",
+          )}
           style={afterStyle}
           loading="eager"
         />

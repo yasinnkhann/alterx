@@ -237,6 +237,7 @@ export function LandingPage({
                   beforeAlt="Original photo"
                   afterAlt="AI transformed scene"
                   className="rounded-xl"
+                  fit="cover"
                 />
 
                 <div className="mt-3 flex items-center justify-between px-1 text-xs text-white/60">

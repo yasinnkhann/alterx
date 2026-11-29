@@ -481,7 +481,7 @@ export function PhotoStudio({
             ? "aspect-[3/2]"
             : aspectRatio === "4:5"
               ? "aspect-[4/5]"
-              : "aspect-[4/3] sm:aspect-[4/3]";
+              : "";
 
   const hasTransparentCutout =
     (engine === "cloud" && layers.some((l) => l.enabled && l.type === "cutout")) ||
@@ -987,9 +987,10 @@ export function PhotoStudio({
                           beforeAlt={effectiveBeforeLabel}
                           afterAlt="AI edited photo"
                           beforeLabel={effectiveBeforeLabel}
-                          className={cn("max-w-xl", aspectClass)}
+                          className={cn(aspectClass)}
                           afterStyle={{ filter: cssFilter }}
                           afterOverlay={<div style={vignetteStyle} />}
+                          fit={aspectRatio === "original" ? "contain" : "cover"}
                         />
                       )}
                       {activeResultUrl === originalPreviewUrl ? (
