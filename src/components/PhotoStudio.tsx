@@ -367,6 +367,11 @@ export function PhotoStudio({
   const isLocalGenerating =
     localJob?.status === "queued" || localJob?.status === "running";
 
+  // Ensure user always starts at the top of Photo Studio
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [publicId, originalPreviewUrl]);
+
   // Photoshop-style keyboard shortcut: hold Space to peek at Original photo
   useEffect(() => {
     const isTypingTarget = (el: EventTarget | null) => {

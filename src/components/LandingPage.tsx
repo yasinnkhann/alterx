@@ -125,6 +125,7 @@ export function LandingPage({
   };
 
   const handleTryCard = (card: ShowcaseCardItem) => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     const sample =
       SAMPLE_PHOTOS.find((s) => s.id === card.sampleId) || SAMPLE_PHOTOS[0];
     const preset = CURATED_STUDIO_PRESETS.find((p) => p.id === card.presetId);
@@ -464,7 +465,10 @@ export function LandingPage({
 
               <button
                 type="button"
-                onClick={() => onSelectSample(SAMPLE_PHOTOS[0])}
+                onClick={() => {
+                  window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+                  onSelectSample(SAMPLE_PHOTOS[0]);
+                }}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 px-6 py-3.5 text-sm font-medium text-white hover:bg-white/15 transition cursor-pointer border border-white/10"
               >
                 ⚡ Try With Sample Photo

@@ -266,9 +266,18 @@ export default function Home() {
           localHealth={studio.localHealth}
           onUploadError={studio.handleUploadError}
           onUploadStart={studio.handleUploadStart}
-          onUploadSuccess={studio.handleUploadSuccess}
-          onLocalOnlyUpload={studio.handleLocalOnlyUpload}
-          onSelectSample={studio.loadSamplePhoto}
+          onUploadSuccess={(result) => {
+            window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+            studio.handleUploadSuccess(result);
+          }}
+          onLocalOnlyUpload={(file) => {
+            window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+            studio.handleLocalOnlyUpload(file);
+          }}
+          onSelectSample={(sample, preset) => {
+            window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+            studio.loadSamplePhoto(sample, preset);
+          }}
           onOpenSetupModal={() => void handleHeaderLocalClick()}
         />
       ) : (
