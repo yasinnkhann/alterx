@@ -7,6 +7,7 @@ import {
   Layers,
   SlidersHorizontal,
   ArrowRight,
+  Upload,
   Cpu,
 } from "lucide-react";
 import UploadCard from "./UploadCard";
@@ -110,10 +111,17 @@ export function LandingPage({
   onSelectSample,
   onOpenSetupModal,
 }: LandingPageProps) {
-  const scrollToUpload = () => {
-    document
-      .getElementById("upload-dropzone")
-      ?.scrollIntoView({ behavior: "smooth" });
+  const handleUploadClick = () => {
+    const input = document.querySelector(
+      "#upload-dropzone input[type='file']",
+    ) as HTMLInputElement | null;
+    if (input) {
+      input.click();
+    } else {
+      document
+        .getElementById("upload-dropzone")
+        ?.scrollIntoView({ behavior: "smooth" });
+    }
   };
 
   const handleTryCard = (card: ShowcaseCardItem) => {
@@ -447,11 +455,11 @@ export function LandingPage({
             <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
               <button
                 type="button"
-                onClick={scrollToUpload}
+                onClick={handleUploadClick}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-8 py-3.5 text-sm font-semibold text-white hover:bg-indigo-500 transition shadow-lg shadow-indigo-600/25 cursor-pointer"
               >
-                Open Photo in Studio
-                <ArrowRight className="h-4 w-4" />
+                <Upload className="h-4 w-4" />
+                Upload Your Photo
               </button>
 
               <button
