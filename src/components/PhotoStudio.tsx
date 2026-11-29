@@ -307,7 +307,33 @@ export function PhotoStudio({
 }: PhotoStudioProps) {
   const [viewMode, setViewMode] = useState<
     "slider" | "result" | "side" | "linkedin"
-  >("slider");
+  >(() => {
+    try {
+      const saved = localStorage.getItem("alterx_preferred_view_mode");
+      if (
+        saved === "slider" ||
+        saved === "result" ||
+        saved === "side" ||
+        saved === "linkedin"
+      ) {
+        return saved;
+      }
+    } catch {
+      // fallback
+    }
+    return "result";
+  });
+
+  const handleSetViewMode = (
+    mode: "slider" | "result" | "side" | "linkedin",
+  ) => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem("alterx_preferred_view_mode", mode);
+    } catch {
+      // ignore
+    }
+  };
   const [compareTarget, setCompareTarget] = useState<"original" | "previous">(
     "original",
   );
@@ -553,20 +579,7 @@ export function PhotoStudio({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setViewMode("slider")}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer border",
-              viewMode === "slider"
-                ? "border-indigo-500 bg-indigo-600/30 text-indigo-200"
-                : "border-white/10 bg-white/5 text-white/60 hover:text-white",
-            )}
-          >
-            <ChevronsLeftRight className="h-3.5 w-3.5" />
-            Split Slider
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("result")}
+            onClick={() => handleSetViewMode("result")}
             className={cn(
               "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer border",
               viewMode === "result"
@@ -579,7 +592,20 @@ export function PhotoStudio({
           </button>
           <button
             type="button"
-            onClick={() => setViewMode("side")}
+            onClick={() => handleSetViewMode("slider")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer border",
+              viewMode === "slider"
+                ? "border-indigo-500 bg-indigo-600/30 text-indigo-200"
+                : "border-white/10 bg-white/5 text-white/60 hover:text-white",
+            )}
+          >
+            <ChevronsLeftRight className="h-3.5 w-3.5" />
+            Split Slider
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSetViewMode("side")}
             className={cn(
               "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer border",
               viewMode === "side"
@@ -592,7 +618,7 @@ export function PhotoStudio({
           </button>
           <button
             type="button"
-            onClick={() => setViewMode("linkedin")}
+            onClick={() => handleSetViewMode("linkedin")}
             className={cn(
               "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer border",
               viewMode === "linkedin"
