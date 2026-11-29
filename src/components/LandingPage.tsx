@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   Sparkles,
   ShieldCheck,
@@ -10,7 +9,6 @@ import {
   ArrowRight,
   Upload,
   Cpu,
-  Loader2,
 } from "lucide-react";
 import UploadCard from "./UploadCard";
 import { BeforeAfterSlider } from "./BeforeAfterSlider";
@@ -113,8 +111,6 @@ export function LandingPage({
   onSelectSample,
   onOpenSetupModal,
 }: LandingPageProps) {
-  const [loadingSample, setLoadingSample] = useState(false);
-
   const handleUploadClick = () => {
     const input = document.querySelector(
       "#upload-dropzone input[type='file']",
@@ -468,21 +464,10 @@ export function LandingPage({
 
               <button
                 type="button"
-                disabled={loadingSample}
-                onClick={() => {
-                  setLoadingSample(true);
-                  onSelectSample(SAMPLE_PHOTOS[0]);
-                }}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 px-6 py-3.5 text-sm font-medium text-white hover:bg-white/15 transition cursor-pointer border border-white/10 disabled:opacity-75"
+                onClick={() => onSelectSample(SAMPLE_PHOTOS[0])}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 px-6 py-3.5 text-sm font-medium text-white hover:bg-white/15 transition cursor-pointer border border-white/10"
               >
-                {loadingSample ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
-                    Opening Studio...
-                  </>
-                ) : (
-                  <>⚡ Try With Sample Photo</>
-                )}
+                ⚡ Try With Sample Photo
               </button>
             </div>
           </div>

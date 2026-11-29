@@ -307,22 +307,7 @@ export function PhotoStudio({
 }: PhotoStudioProps) {
   const [viewMode, setViewMode] = useState<
     "slider" | "result" | "side" | "linkedin"
-  >(() => {
-    try {
-      const saved = localStorage.getItem("alterx_preferred_view_mode");
-      if (
-        saved === "slider" ||
-        saved === "result" ||
-        saved === "side" ||
-        saved === "linkedin"
-      ) {
-        return saved;
-      }
-    } catch {
-      // fallback
-    }
-    return "result";
-  });
+  >("result");
 
   const handleSetViewMode = (
     mode: "slider" | "result" | "side" | "linkedin",

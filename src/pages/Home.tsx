@@ -38,20 +38,6 @@ export default function Home() {
   const [studioMode, setStudioMode] = useState<StudioMode>("photo");
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [setupModalOpen, setSetupModalOpen] = useState(false);
-  const [isTransitioning, setIsTransitioning] = useState(false);
-
-  const transitionToStudio = (action: () => void) => {
-    setIsTransitioning(true);
-    // Allow the transition shroud to gently fade in, masking the scroll jump
-    setTimeout(() => {
-      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-      action();
-      // Dissolve the shroud smoothly as Photo Studio mounts and settles
-      setTimeout(() => {
-        setIsTransitioning(false);
-      }, 160);
-    }, 120);
-  };
 
   const motion = useMotion({
     engine: studio.engine,
@@ -280,19 +266,14 @@ export default function Home() {
           localHealth={studio.localHealth}
           onUploadError={studio.handleUploadError}
           onUploadStart={studio.handleUploadStart}
-          onUploadSuccess={(result) => {
-            transitionToStudio(() => studio.handleUploadSuccess(result));
-          }}
-          onLocalOnlyUpload={(file) => {
-            transitionToStudio(() => studio.handleLocalOnlyUpload(file));
-          }}
-          onSelectSample={(sample, preset) => {
-            transitionToStudio(() => studio.loadSamplePhoto(sample, preset));
-          }}
+          onUploadSuccess={studio.handleUploadSuccess}
+          onLocalOnlyUpload={studio.handleLocalOnlyUpload}
+          onSelectSample={studio.loadSamplePhoto}
           onOpenSetupModal={() => void handleHeaderLocalClick()}
         />
       ) : (
         <PhotoStudio
+          key={studio.publicId || studio.originalPreviewUrl || "studio"}
           publicId={studio.publicId}
           originalPreviewUrl={studio.originalPreviewUrl}
           activeResultUrl={studio.activeResultUrl}
@@ -434,23 +415,6 @@ export default function Home() {
           />
         )}
       </Suspense>
-
-      {/* Studio Opening Transition Shroud */}
-      {isTransitioning && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0a0a0f]/85 backdrop-blur-md animate-shroud-enter pointer-events-none">
-          <div className="flex flex-col items-center gap-3">
-            <div className="relative flex items-center justify-center">
-              <div className="h-12 w-12 rounded-2xl bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-                <Sparkles className="h-6 w-6 text-indigo-400 animate-pulse" />
-              </div>
-              <div className="absolute inset-0 rounded-2xl border border-indigo-400/40 animate-ping opacity-25" />
-            </div>
-            <p className="text-xs sm:text-sm font-medium text-white/90 tracking-wide">
-              Opening Photo Studio...
-            </p>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
