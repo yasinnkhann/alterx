@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Sparkles,
   ShieldCheck,
@@ -9,6 +10,7 @@ import {
   ArrowRight,
   Upload,
   Cpu,
+  Loader2,
 } from "lucide-react";
 import UploadCard from "./UploadCard";
 import { BeforeAfterSlider } from "./BeforeAfterSlider";
@@ -111,6 +113,8 @@ export function LandingPage({
   onSelectSample,
   onOpenSetupModal,
 }: LandingPageProps) {
+  const [loadingSample, setLoadingSample] = useState(false);
+
   const handleUploadClick = () => {
     const input = document.querySelector(
       "#upload-dropzone input[type='file']",
@@ -125,7 +129,6 @@ export function LandingPage({
   };
 
   const handleTryCard = (card: ShowcaseCardItem) => {
-    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     const sample =
       SAMPLE_PHOTOS.find((s) => s.id === card.sampleId) || SAMPLE_PHOTOS[0];
     const preset = CURATED_STUDIO_PRESETS.find((p) => p.id === card.presetId);
@@ -465,13 +468,21 @@ export function LandingPage({
 
               <button
                 type="button"
+                disabled={loadingSample}
                 onClick={() => {
-                  window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+                  setLoadingSample(true);
                   onSelectSample(SAMPLE_PHOTOS[0]);
                 }}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 px-6 py-3.5 text-sm font-medium text-white hover:bg-white/15 transition cursor-pointer border border-white/10"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 px-6 py-3.5 text-sm font-medium text-white hover:bg-white/15 transition cursor-pointer border border-white/10 disabled:opacity-75"
               >
-                ⚡ Try With Sample Photo
+                {loadingSample ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+                    Opening Studio...
+                  </>
+                ) : (
+                  <>⚡ Try With Sample Photo</>
+                )}
               </button>
             </div>
           </div>

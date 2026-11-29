@@ -520,7 +520,7 @@ export function PhotoStudio({
     (localModel === "qwen-2.1-turbo" && localVerify ? 1 : 0);
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-6 pb-16">
+    <main className="mx-auto max-w-7xl px-4 py-6 pb-16 animate-studio-enter">
       {/* TOP STUDIO TOOLBAR */}
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         {/* ENGINE SWITCHER */}
