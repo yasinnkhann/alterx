@@ -1031,7 +1031,19 @@ export function PhotoStudio({
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {(cloudAiJob.errorCode === "INSUFFICIENT_CREDITS" ||
+                    cloudAiJob.errorCode === "VERIFICATION_REQUIRED") && (
+                    <a
+                      href="https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway&title=AI+Gateway"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 transition"
+                    >
+                      Vercel AI Gateway
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
                   {(cloudAiJob.errorCode === "MISSING_API_KEY" ||
                     cloudAiJob.errorCode === "INVALID_API_KEY" ||
                     cloudAiJob.errorCode === "INSUFFICIENT_CREDITS" ||

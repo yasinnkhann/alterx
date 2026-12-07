@@ -172,24 +172,29 @@ function classifyError(err: unknown): {
     };
   }
   if (
+    lower.includes("customer_verification_required") ||
+    lower.includes("credit card") ||
+    lower.includes("payment method")
+  ) {
+    return {
+      status: 403,
+      code: "VERIFICATION_REQUIRED",
+      message:
+        "Vercel AI Gateway needs a verified payment method on file to unlock Gateway credits — or paste your own Google AI Studio Gemini API key in Cloud AI Settings.",
+    };
+  }
+  if (
     lower.includes("402") ||
     lower.includes("insufficient_funds") ||
     lower.includes("quota_for_entity_exceeded") ||
-    lower.includes("credit")
+    lower.includes("insufficient credits") ||
+    lower.includes("out of credits")
   ) {
     return {
       status: 402,
       code: "INSUFFICIENT_CREDITS",
       message:
-        "Vercel AI Gateway credits are exhausted. Add Gateway credits or enter your own Gemini API key in Cloud AI Settings.",
-    };
-  }
-  if (lower.includes("customer_verification_required")) {
-    return {
-      status: 403,
-      code: "VERIFICATION_REQUIRED",
-      message:
-        "Vercel AI Gateway requires payment method verification for free credits, or you can paste your own Google AI Studio key in Cloud AI Settings.",
+        "Vercel AI Gateway credits are empty. Top up Gateway credits on Vercel or paste your own Google AI Studio Gemini API key in Cloud AI Settings.",
     };
   }
   if (
