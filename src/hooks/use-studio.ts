@@ -5,6 +5,8 @@ import type {
   EditEngine,
   EditHistoryItem,
   LocalAiHealth,
+  LocalAspectRatio,
+  LocalComposeMode,
   LocalEditJobStatus,
   LocalGalleryItem,
   LocalModelId,
@@ -44,6 +46,11 @@ import {
   pollLocalJob,
   startLocalEdit,
 } from "../lib/local-ai";
+import {
+  compileMultiPhotoPrompt,
+  defaultSubjectLabel,
+  MAX_EXTRA_CAST_PHOTOS,
+} from "../lib/multi-photo";
 
 const DEFAULT_PAGE_TITLE = "Alterx";
 const LOCAL_KNOWN_STORAGE_KEY = "alterx_local_enabled";
@@ -66,10 +73,13 @@ function writeLocalKnown(): void {
 
 export function useStudio() {
   // Base source photo state (supports BOTH Cloudinary uploads AND pure local-only files!)
+  const [studioSessionId, setStudioSessionId] = useState<number>(1);
   const [uploadStatus, setUploadStatus] = useState<UploadStatus>("idle");
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [publicId, setPublicId] = useState<string | null>(null);
   const [originalUrl, setOriginalUrl] = useState<string | null>(null);
+  const [primarySubjectLabel, setPrimarySubjectLabel] =
+    useState<string>("Person A");
   const [activeSamplePrompts, setActiveSamplePrompts] = useState<string[]>([]);
   const [promotingToCloud, setPromotingToCloud] = useState<boolean>(false);
 
@@ -79,6 +89,10 @@ export function useStudio() {
   const [checkingLocal, setCheckingLocal] = useState<boolean>(false);
   const [localModel, setLocalModel] = useState<LocalModelId>("qwen-2.1-turbo");
   const [localResolution, setLocalResolution] = useState<number>(768);
+  const [localAspectRatio, setLocalAspectRatio] =
+    useState<LocalAspectRatio>("auto");
+  const [localComposeMode, setLocalComposeMode] =
+    useState<LocalComposeMode>("cast");
   const [localStrength, setLocalStrength] = useState<number>(1.0);
   const [localAutoMask, setLocalAutoMask] = useState<string>("");
   const [localMaskDataUrl, setLocalMaskDataUrl] = useState<string | null>(null);
@@ -88,6 +102,7 @@ export function useStudio() {
   const [localReferenceImages, setLocalReferenceImages] = useState<
     LocalReferenceImage[]
   >([]);
+  const [localLastUsedCast, setLocalLastUsedCast] = useState<boolean>(false);
   const [localNegativePrompt, setLocalNegativePrompt] = useState<string>("");
   const [localStyleMode, setLocalStyleMode] = useState<LocalStyleMode>("");
   const [localLoraPath, setLocalLoraPath] = useState<string>("");
@@ -240,6 +255,10 @@ export function useStudio() {
     setLocalMaskDataUrl(null);
     setLocalMaskPreviewUrl(null);
     setLocalReferenceImages([]);
+    setPrimarySubjectLabel("Person A");
+    setLocalAspectRatio("auto");
+    setLocalComposeMode("cast");
+    setLocalLastUsedCast(false);
     setLocalLastSeed(null);
     setLocalLastOperation("edit");
   };
@@ -255,6 +274,7 @@ export function useStudio() {
       setUploadError("Please upload an image file (JPG, PNG, or WEBP).");
       return;
     }
+    setStudioSessionId((id) => id + 1);
     setPublicId(result.public_id);
     setOriginalUrl(result.secure_url);
     setLocalBaseUrl(result.secure_url);
@@ -271,6 +291,7 @@ export function useStudio() {
 
   /** Allows uploading a local photo directly into Unlimited Local Mode without even touching Cloudinary */
   const handleLocalOnlyUpload = (dataUrl: string) => {
+    setStudioSessionId((id) => id + 1);
     setPublicId(null);
     setOriginalUrl(dataUrl);
     setLocalBaseUrl(dataUrl);
@@ -284,6 +305,45 @@ export function useStudio() {
     setEngine("local");
     setUploadStatus("success");
     setUploadError(null);
+  };
+
+  /** Opens 2–5 uploaded local photos straight into the Multi-Photo Scene Composer (Local Mac AI) */
+  const handleMultiPhotoUpload = (
+    photos: Array<{ dataUrl: string; name: string }>,
+  ) => {
+    if (photos.length === 0) return;
+    if (photos.length === 1) {
+      handleLocalOnlyUpload(photos[0].dataUrl);
+      return;
+    }
+    setStudioSessionId((id) => id + 1);
+    setPublicId(null);
+    setOriginalUrl(photos[0].dataUrl);
+    setLocalBaseUrl(photos[0].dataUrl);
+    setActiveSamplePrompts([]);
+    resetLocalEditState();
+    setPrimarySubjectLabel(defaultSubjectLabel(1));
+    setLocalReferenceImages(
+      photos.slice(1, MAX_EXTRA_CAST_PHOTOS + 1).map((p, idx) => ({
+        id: `ref-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        name: p.name,
+        label: defaultSubjectLabel(idx + 2),
+        dataUrl: p.dataUrl,
+      })),
+    );
+    setLocalAspectRatio("4:3");
+    setLocalComposeMode("cast");
+    setLayers([]);
+    setAspectRatio("original");
+    setActiveFilter("none");
+    setMicroTuning(DEFAULT_MICRO_TUNING);
+    setHistory([]);
+    setEngine("local");
+    setUploadStatus("success");
+    setUploadError(null);
+    if (!localHealth?.ok) {
+      void refreshLocalHealth({ switchToLocal: true });
+    }
   };
 
   /** Promote a locally-opened private photo to Cloudinary on-demand when the user wants Cloud Photoshop tools */
@@ -317,6 +377,7 @@ export function useStudio() {
   };
 
   const loadSamplePhoto = (sample: SamplePhoto, preset?: StudioPreset) => {
+    setStudioSessionId((id) => id + 1);
     setPublicId(sample.publicId);
     setOriginalUrl(sample.secureUrl);
     setLocalBaseUrl(sample.secureUrl);
@@ -350,6 +411,38 @@ export function useStudio() {
       }
     } else {
       setLayers([]);
+    }
+  };
+
+  /** Open two sample subjects together in Multi-Photo Scene Composer mode */
+  const loadDuoSamplePhotos = (sampleA: SamplePhoto, sampleB: SamplePhoto) => {
+    setStudioSessionId((id) => id + 1);
+    setPublicId(sampleA.publicId);
+    setOriginalUrl(sampleA.secureUrl);
+    setLocalBaseUrl(sampleA.secureUrl);
+    setActiveSamplePrompts([]);
+    resetLocalEditState();
+    setPrimarySubjectLabel("Person A");
+    setLocalReferenceImages([
+      {
+        id: `ref-sample-${Date.now()}`,
+        name: sampleB.label,
+        label: "Person B",
+        dataUrl: sampleB.secureUrl,
+      },
+    ]);
+    setLocalAspectRatio("4:3");
+    setLocalComposeMode("cast");
+    setLayers([]);
+    setAspectRatio("original");
+    setActiveFilter("none");
+    setMicroTuning(DEFAULT_MICRO_TUNING);
+    setHistory([]);
+    setEngine("local");
+    setUploadStatus("success");
+    setUploadError(null);
+    if (!localHealth?.ok) {
+      void refreshLocalHealth({ switchToLocal: true });
     }
   };
 
@@ -387,41 +480,118 @@ export function useStudio() {
   };
 
   const addLocalReferenceFiles = async (files: FileList | File[]) => {
-    const arr = Array.from(files).slice(0, 3);
-    const additions: LocalReferenceImage[] = [];
+    const arr = Array.from(files).slice(0, MAX_EXTRA_CAST_PHOTOS);
+    const loaded: Array<{ name: string; dataUrl: string }> = [];
     for (const file of arr) {
       if (!file.type.startsWith("image/")) continue;
       const dataUrl = await fileToDataUrl(file);
-      additions.push({
-        id: `ref-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name: file.name,
-        dataUrl,
-      });
+      loaded.push({ name: file.name, dataUrl });
     }
-    if (additions.length > 0) {
-      setLocalReferenceImages((prev) => [...prev, ...additions].slice(0, 3));
+    if (loaded.length === 0) return;
+
+    setLocalReferenceImages((prev) => {
+      const next = [...prev];
+      for (const item of loaded) {
+        if (next.length >= MAX_EXTRA_CAST_PHOTOS) break;
+        const slotNum = next.length + 2;
+        next.push({
+          id: `ref-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: item.name,
+          label: defaultSubjectLabel(slotNum),
+          dataUrl: item.dataUrl,
+        });
+      }
+      return next;
+    });
+    setLocalComposeMode("cast");
+    setLocalAspectRatio((prev) => (prev === "auto" ? "4:3" : prev));
+    setEngine("local");
+    if (!localHealth?.ok) {
+      void refreshLocalHealth({ switchToLocal: true });
     }
   };
 
-  const addLocalReferenceFromUrl = (name: string, url: string) => {
-    setLocalReferenceImages((prev) =>
-      [
+  const addLocalReferenceFromUrl = (
+    name: string,
+    url: string,
+    customLabel?: string,
+  ) => {
+    setLocalReferenceImages((prev) => {
+      if (prev.length >= MAX_EXTRA_CAST_PHOTOS) return prev;
+      const slotNum = prev.length + 2;
+      return [
         ...prev,
         {
           id: `ref-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           name,
+          label: customLabel?.trim() || defaultSubjectLabel(slotNum),
           dataUrl: url,
         },
-      ].slice(0, 3),
+      ];
+    });
+    setLocalComposeMode("cast");
+    setLocalAspectRatio((prev) => (prev === "auto" ? "4:3" : prev));
+    setEngine("local");
+  };
+
+  const renameLocalReferenceImage = (id: string, label: string) => {
+    setLocalReferenceImages((prev) =>
+      prev.map((r) => (r.id === id ? { ...r, label } : r)),
     );
   };
 
+  /** Swap an extra cast photo into the #1 Primary slot (preserving labels) */
+  const promoteReferenceToPrimary = (id: string) => {
+    const target = localReferenceImages.find((r) => r.id === id);
+    const currentPrimaryUrl = localBaseUrl || originalUrl;
+    if (!target || !currentPrimaryUrl) return;
+
+    const oldPrimaryLabel = primarySubjectLabel;
+    setPublicId(null);
+    setOriginalUrl(target.dataUrl);
+    setLocalBaseUrl(target.dataUrl);
+    setPrimarySubjectLabel(target.label || defaultSubjectLabel(1));
+    setLocalReferenceImages((prev) =>
+      prev.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              name: oldPrimaryLabel,
+              label: oldPrimaryLabel,
+              dataUrl: currentPrimaryUrl,
+            }
+          : r,
+      ),
+    );
+  };
+
+  /** Remove Photo #1 by promoting Photo #2 into Primary (only when extra photos exist) */
+  const removePrimaryCastPhoto = () => {
+    if (localReferenceImages.length === 0) return;
+    const [nextPrimary, ...rest] = localReferenceImages;
+    setPublicId(null);
+    setOriginalUrl(nextPrimary.dataUrl);
+    setLocalBaseUrl(nextPrimary.dataUrl);
+    setPrimarySubjectLabel(nextPrimary.label || defaultSubjectLabel(1));
+    setLocalReferenceImages(rest);
+    if (rest.length === 0) {
+      setLocalAspectRatio("auto");
+    }
+  };
+
   const removeLocalReferenceImage = (id: string) => {
-    setLocalReferenceImages((prev) => prev.filter((r) => r.id !== id));
+    setLocalReferenceImages((prev) => {
+      const next = prev.filter((r) => r.id !== id);
+      if (next.length === 0) {
+        setLocalAspectRatio("auto");
+      }
+      return next;
+    });
   };
 
   const clearLocalReferenceImages = () => {
     setLocalReferenceImages([]);
+    setLocalAspectRatio("auto");
   };
 
   // --- CLOUD LAYER STACK ACTIONS ---
@@ -525,7 +695,9 @@ export function useStudio() {
     operation: LocalOperation;
     prompt: string;
     sourceImage: string;
+    useCastReferences?: boolean;
     overrideAutoMask?: string;
+    overrideAspectRatio?: LocalAspectRatio;
     forceNewSeed?: boolean;
     upscaleFactor?: string;
   }) => {
@@ -536,11 +708,18 @@ export function useStudio() {
     }
     if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
 
+    const includeCastRefs = Boolean(
+      opts.operation === "edit" &&
+        opts.useCastReferences &&
+        localReferenceImages.length > 0,
+    );
+
     setEngine("local");
     setLocalLastSourceUrl(opts.sourceImage);
     setLocalLastOperation(opts.operation);
     if (opts.operation === "edit") {
       setLocalLastPrompt(opts.prompt);
+      setLocalLastUsedCast(includeCastRefs);
     }
 
     setLocalJob({
@@ -548,7 +727,9 @@ export function useStudio() {
       status: "queued",
       phase: "queued",
       progress: 0,
-      stage: "Connecting to your Mac's Apple Silicon GPU...",
+      stage: includeCastRefs
+        ? `Preparing ${localReferenceImages.length + 1} photos for Apple Silicon GPU...`
+        : "Connecting to your Mac's Apple Silicon GPU...",
       elapsed: 0,
       logs: [],
     });
@@ -559,6 +740,8 @@ export function useStudio() {
         opts.overrideAutoMask !== undefined
           ? opts.overrideAutoMask
           : localAutoMask;
+      const effectiveAspectRatio =
+        opts.overrideAspectRatio ?? localAspectRatio;
 
       let seedToSend: number | undefined;
       if (!opts.forceNewSeed) {
@@ -569,21 +752,36 @@ export function useStudio() {
         }
       }
 
+      const compiledPrompt =
+        includeCastRefs
+          ? compileMultiPhotoPrompt(
+              opts.prompt,
+              [
+                { index: 1, label: primarySubjectLabel || defaultSubjectLabel(1) },
+                ...localReferenceImages.map((ref, idx) => ({
+                  index: idx + 2,
+                  label: ref.label || defaultSubjectLabel(idx + 2),
+                })),
+              ],
+              localModel,
+            )
+          : opts.prompt;
+
       const { jobId } = await startLocalEdit({
         operation: opts.operation,
         imageDataUrl: isDataUrl ? opts.sourceImage : undefined,
         imageUrl: !isDataUrl ? opts.sourceImage : undefined,
-        referenceImages:
-          opts.operation === "edit" && localReferenceImages.length > 0
-            ? localReferenceImages.map((r) => r.dataUrl)
-            : undefined,
+        referenceImages: includeCastRefs
+          ? localReferenceImages.map((r) => r.dataUrl)
+          : undefined,
         maskDataUrl:
           opts.operation === "edit" &&
           localModel === "qwen-2.1-turbo" &&
           localMaskDataUrl
             ? localMaskDataUrl
             : undefined,
-        prompt: opts.prompt,
+        prompt: compiledPrompt,
+        displayPrompt: opts.prompt,
         negativePrompt:
           opts.operation === "edit" && localNegativePrompt.trim()
             ? localNegativePrompt.trim()
@@ -591,6 +789,7 @@ export function useStudio() {
         model: localModel,
         autoMask:
           opts.operation === "edit" &&
+          !includeCastRefs &&
           localModel === "qwen-2.1-turbo" &&
           !localMaskDataUrl &&
           effectiveAutoMask.trim()
@@ -598,9 +797,13 @@ export function useStudio() {
             : undefined,
         strength:
           opts.operation === "edit" && localModel === "qwen-2.1-turbo"
-            ? localStrength
+            ? includeCastRefs && !localMaskDataUrl
+              ? 1.0
+              : localStrength
             : undefined,
         resolution: localResolution,
+        aspectRatio:
+          opts.operation === "edit" ? effectiveAspectRatio : undefined,
         seed: seedToSend,
         styleMode:
           opts.operation === "edit" && localStyleMode
@@ -620,6 +823,7 @@ export function useStudio() {
           localEnhancePrompt,
         verify:
           opts.operation === "edit" &&
+          !includeCastRefs &&
           localModel === "qwen-2.1-turbo" &&
           localVerify,
         upscaleFactor: opts.upscaleFactor,
@@ -726,24 +930,43 @@ export function useStudio() {
     options?: {
       overrideAutoMask?: string;
       overrideSourceUrl?: string;
+      overrideAspectRatio?: LocalAspectRatio;
+      forceComposeCast?: boolean;
       forceNewSeed?: boolean;
     },
   ) => {
     const cleanPrompt = prompt.trim();
     if (!cleanPrompt) return;
 
+    const hasCast = localReferenceImages.length > 0;
+    const useCast =
+      hasCast &&
+      (options?.forceComposeCast ||
+        !localResultUrl ||
+        localComposeMode === "cast");
+
+    if (options?.overrideAspectRatio) {
+      setLocalAspectRatio(options.overrideAspectRatio);
+    }
+
     const sourceImage =
       options?.overrideSourceUrl ||
-      (chainLocalEdits && localResultUrl
-        ? localResultUrl
-        : localBaseUrl || originalUrl);
+      (useCast
+        ? localBaseUrl || originalUrl
+        : hasCast && localResultUrl
+          ? localResultUrl
+          : chainLocalEdits && localResultUrl
+            ? localResultUrl
+            : localBaseUrl || originalUrl);
     if (!sourceImage) return;
 
     await executeLocalJob({
       operation: "edit",
       prompt: cleanPrompt,
       sourceImage,
+      useCastReferences: useCast,
       overrideAutoMask: options?.overrideAutoMask,
+      overrideAspectRatio: options?.overrideAspectRatio,
       forceNewSeed: options?.forceNewSeed,
     });
   };
@@ -759,6 +982,7 @@ export function useStudio() {
       operation: "edit",
       prompt: localLastPrompt,
       sourceImage: retrySource,
+      useCastReferences: localLastUsedCast && localReferenceImages.length > 0,
       forceNewSeed: true,
     });
   };
@@ -798,6 +1022,7 @@ export function useStudio() {
 
   // --- LOCAL GALLERY ACTIONS ---
   const loadGalleryItemIntoStudio = (item: LocalGalleryItem) => {
+    setStudioSessionId((id) => id + 1);
     setPublicId(null);
     setOriginalUrl(item.imageUrl);
     setLocalBaseUrl(item.imageUrl);
@@ -960,11 +1185,14 @@ export function useStudio() {
 
   return {
     // Source & upload
+    studioSessionId,
     uploadStatus,
     uploadError,
     publicId,
     originalUrl,
     originalPreviewUrl,
+    primarySubjectLabel,
+    setPrimarySubjectLabel,
     hasPhoto,
     activeSamplePrompts,
     promotingToCloud,
@@ -972,8 +1200,10 @@ export function useStudio() {
     handleUploadStart,
     handleUploadSuccess,
     handleLocalOnlyUpload,
+    handleMultiPhotoUpload,
     handleUploadError,
     loadSamplePhoto,
+    loadDuoSamplePhotos,
     resetStudio,
 
     // Engine & Local Mac AI
@@ -988,6 +1218,10 @@ export function useStudio() {
     setLocalModel,
     localResolution,
     setLocalResolution,
+    localAspectRatio,
+    setLocalAspectRatio,
+    localComposeMode,
+    setLocalComposeMode,
     localStrength,
     setLocalStrength,
     localAutoMask,
@@ -999,6 +1233,9 @@ export function useStudio() {
     localReferenceImages,
     addLocalReferenceFiles,
     addLocalReferenceFromUrl,
+    renameLocalReferenceImage,
+    promoteReferenceToPrimary,
+    removePrimaryCastPhoto,
     removeLocalReferenceImage,
     clearLocalReferenceImages,
     localNegativePrompt,

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import random
 import re
@@ -461,6 +462,26 @@ def unload_ollama_models() -> None:
             pass
 
 
+ASPECT_RATIO_MAP: dict[str, float] = {
+    "1:1": 1.0,
+    "4:3": 4.0 / 3.0,
+    "16:9": 16.0 / 9.0,
+    "3:4": 3.0 / 4.0,
+    "9:16": 9.0 / 16.0,
+}
+
+
+def compute_output_dimensions(resolution: int, aspect_ratio: str) -> tuple[int, int] | None:
+    """Compute area-matched (width, height) multiples of 32 for an explicit aspect ratio."""
+    ratio = ASPECT_RATIO_MAP.get(aspect_ratio)
+    if ratio is None or resolution <= 0:
+        return None
+    target_w = math.sqrt(resolution * resolution * ratio)
+    out_w = max(256, round(target_w / 32) * 32)
+    out_h = max(256, round((target_w / ratio) / 32) * 32)
+    return out_w, out_h
+
+
 def decode_image_source(source: str, dest_path: Path) -> None:
     if source.startswith("data:") and "," in source:
         _, b64 = source.split(",", 1)
@@ -899,8 +920,10 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                 job["seed"] = seed_val
 
             prompt = str(payload.get("prompt") or "").strip()
+            display_prompt = str(payload.get("displayPrompt") or "").strip()
             negative_prompt = str(payload.get("negativePrompt") or "").strip()
             style_mode = str(payload.get("styleMode") or "").strip().lower()
+            aspect_ratio = str(payload.get("aspectRatio") or "auto").strip().lower()
             lora_path = str(payload.get("loraPath") or "").strip()
             lora_scale = payload.get("loraScale")
             auto_mask = str(payload.get("autoMask") or "").strip()
@@ -915,7 +938,7 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
             quantize = int(payload.get("quantize") or 4)
             cmd: list[str] = []
             launch_label = ""
-            saved_prompt = prompt
+            saved_prompt = display_prompt or prompt
 
             if operation == "upscale":
                 binary = find_binary("mflux-upscale-seedvr2")
@@ -991,12 +1014,15 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                     effective_prompt = f"{prompt}. {STYLE_DIRECTIVES[style_mode]}"
 
                 image_paths_args: list[str] = [str(input_path)]
-                for idx, ref_src in enumerate(ref_images[:3]):
+                for idx, ref_src in enumerate(ref_images[:4]):
                     if isinstance(ref_src, str) and ref_src.strip():
                         ref_path = TMP_DIR / f"{job_id}_ref_{idx}.png"
                         decode_image_source(ref_src.strip(), ref_path)
                         temp_files.append(ref_path)
                         image_paths_args.append(str(ref_path))
+
+                is_multi_image = len(image_paths_args) > 1
+                out_dims = compute_output_dimensions(resolution, aspect_ratio)
 
                 steps = int(payload.get("steps") or spec["default_steps"])
                 cli_model = (
@@ -1037,10 +1063,14 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
 
                 if model_id == "flux2-klein-4b":
                     cmd.append("--small-decoder")
-                    if resolution:
+                    if out_dims:
+                        cmd.extend(["--width", str(out_dims[0]), "--height", str(out_dims[1])])
+                    elif resolution:
                         cmd.extend(["--width", str(resolution), "--height", str(resolution)])
                 else:
                     cmd.extend(["--output-resolution", str(resolution)])
+                    if out_dims:
+                        cmd.extend(["--width", str(out_dims[0]), "--height", str(out_dims[1])])
                     if negative_prompt:
                         cmd.extend(["--guidance", "2.5"])
 
@@ -1049,10 +1079,10 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                         decode_image_source(mask_data_url, mask_path)
                         temp_files.append(mask_path)
                         cmd.extend(["--mask-image", str(mask_path)])
-                    elif auto_mask:
+                    elif auto_mask and not is_multi_image:
                         cmd.extend(["--auto-mask", auto_mask])
 
-                    if strength is not None:
+                    if strength is not None and (not is_multi_image or bool(mask_data_url)):
                         try:
                             s_val = max(0.1, min(1.0, float(strength)))
                             if s_val < 0.99:
@@ -1061,10 +1091,12 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                             pass
                     if payload.get("enhancePrompt"):
                         cmd.append("--enhance-prompt")
-                    if payload.get("verify"):
+                    if payload.get("verify") and not is_multi_image:
                         cmd.append("--verify")
 
-                launch_label = f"{spec['name']} ({steps} steps, seed {seed_val}, {quantize}-bit MLX)"
+                photo_note = f" · {len(image_paths_args)} photos" if is_multi_image else ""
+                dims_note = f", {out_dims[0]}×{out_dims[1]}" if out_dims else ""
+                launch_label = f"{spec['name']}{photo_note} ({steps} steps{dims_note}, seed {seed_val}, {quantize}-bit MLX)"
 
             with JOBS_LOCK:
                 job["stage"] = f"Running {launch_label}..."
@@ -1097,11 +1129,12 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                     "seed": seed_val,
                     "strength": strength if strength is not None else 1.0,
                     "resolution": resolution,
+                    "aspectRatio": aspect_ratio,
                     "styleMode": style_mode,
                     "loraPath": lora_path,
                     "autoMask": auto_mask,
                     "hadBrushMask": bool(mask_data_url),
-                    "referenceCount": len(ref_images),
+                    "referenceCount": len(ref_images[:4]),
                     "elapsed": elapsed,
                 },
             )

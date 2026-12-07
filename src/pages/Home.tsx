@@ -268,14 +268,18 @@ export default function Home() {
           onUploadStart={studio.handleUploadStart}
           onUploadSuccess={studio.handleUploadSuccess}
           onLocalOnlyUpload={studio.handleLocalOnlyUpload}
+          onMultiLocalUpload={studio.handleMultiPhotoUpload}
           onSelectSample={studio.loadSamplePhoto}
+          onSelectDuoSample={studio.loadDuoSamplePhotos}
           onOpenSetupModal={() => void handleHeaderLocalClick()}
         />
       ) : (
         <PhotoStudio
-          key={studio.publicId || studio.originalPreviewUrl || "studio"}
+          key={studio.studioSessionId}
           publicId={studio.publicId}
           originalPreviewUrl={studio.originalPreviewUrl}
+          primarySubjectLabel={studio.primarySubjectLabel}
+          onPrimarySubjectLabelChange={studio.setPrimarySubjectLabel}
           activeResultUrl={studio.activeResultUrl}
           cloudResultUrl={studio.cloudResultUrl}
           localResultUrl={studio.localResultUrl}
@@ -295,6 +299,10 @@ export default function Home() {
           onLocalModelChange={studio.setLocalModel}
           localResolution={studio.localResolution}
           onLocalResolutionChange={studio.setLocalResolution}
+          localAspectRatio={studio.localAspectRatio}
+          onLocalAspectRatioChange={studio.setLocalAspectRatio}
+          localComposeMode={studio.localComposeMode}
+          onLocalComposeModeChange={studio.setLocalComposeMode}
           localStrength={studio.localStrength}
           onLocalStrengthChange={studio.setLocalStrength}
           localAutoMask={studio.localAutoMask}
@@ -305,6 +313,10 @@ export default function Home() {
           onClearBrushMask={studio.clearLocalBrushMask}
           localReferenceImages={studio.localReferenceImages}
           onAddReferenceFiles={studio.addLocalReferenceFiles}
+          onAddReferenceFromUrl={studio.addLocalReferenceFromUrl}
+          onRenameReferenceImage={studio.renameLocalReferenceImage}
+          onPromoteReferenceToPrimary={studio.promoteReferenceToPrimary}
+          onRemovePrimaryCastPhoto={studio.removePrimaryCastPhoto}
           onRemoveReferenceImage={studio.removeLocalReferenceImage}
           onClearReferenceImages={studio.clearLocalReferenceImages}
           localNegativePrompt={studio.localNegativePrompt}

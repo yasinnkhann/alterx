@@ -1,5 +1,6 @@
 import type {
   LocalAiHealth,
+  LocalAspectRatio,
   LocalEditJobStatus,
   LocalGalleryItem,
   LocalModelId,
@@ -33,12 +34,14 @@ export interface LocalEditRequest {
   referenceImages?: string[];
   maskDataUrl?: string;
   prompt?: string;
+  displayPrompt?: string;
   negativePrompt?: string;
   model: LocalModelId;
   autoMask?: string;
   strength?: number;
   steps?: number;
   resolution?: number;
+  aspectRatio?: LocalAspectRatio;
   seed?: number;
   styleMode?: LocalStyleMode;
   loraPath?: string;

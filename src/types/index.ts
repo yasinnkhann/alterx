@@ -38,6 +38,10 @@ export type LocalStyleMode =
   | "storyboard"
   | "illustration";
 
+export type LocalAspectRatio = "auto" | "4:3" | "16:9" | "1:1" | "3:4" | "9:16";
+
+export type LocalComposeMode = "cast" | "refine";
+
 export type ExportFormat = "jpg" | "png" | "webp";
 
 export type AspectRatio = "original" | "4:5" | "1:1" | "16:9" | "9:16" | "3:2";
@@ -179,6 +183,8 @@ export interface EditHistoryItem {
 export interface LocalReferenceImage {
   id: string;
   name: string;
+  /** Editable subject label displayed in the Scene Cast board (e.g. "Person B", "Alex", "Jacket") */
+  label: string;
   dataUrl: string;
 }
 
@@ -201,6 +207,7 @@ export interface LocalGalleryItem {
   seed?: number;
   strength?: number;
   resolution?: number;
+  aspectRatio?: string;
   styleMode?: string;
   loraPath?: string;
   autoMask?: string;

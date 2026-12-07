@@ -1,4 +1,11 @@
-import { AlertCircle, ImageIcon, Loader2, ShieldCheck, Upload } from "lucide-react";
+import {
+  AlertCircle,
+  ImageIcon,
+  Loader2,
+  ShieldCheck,
+  Upload,
+  Users,
+} from "lucide-react";
 import type { CloudinaryUploadResult, SamplePhoto, UploadStatus } from "../types";
 import { useDropzone } from "react-dropzone";
 import { cn } from "../lib/utils";
@@ -20,7 +27,9 @@ interface UploadCardProps {
   onUploadStart: () => void;
   onUploadSuccess: (result: CloudinaryUploadResult) => void;
   onLocalOnlyUpload?: (dataUrl: string) => void;
+  onMultiLocalUpload?: (photos: Array<{ dataUrl: string; name: string }>) => void;
   onSelectSample?: (sample: SamplePhoto) => void;
+  onSelectDuoSample?: (sampleA: SamplePhoto, sampleB: SamplePhoto) => void;
   preferLocalOnly?: boolean;
   compact?: boolean;
 }
@@ -32,7 +41,9 @@ export default function UploadCard({
   onUploadStart,
   onUploadSuccess,
   onLocalOnlyUpload,
+  onMultiLocalUpload,
   onSelectSample,
+  onSelectDuoSample,
   preferLocalOnly = false,
   compact = false,
 }: UploadCardProps) {
@@ -70,6 +81,21 @@ export default function UploadCard({
       return;
     }
 
+    if (acceptedFiles.length >= 2 && onMultiLocalUpload) {
+      onUploadStart();
+      Promise.all(
+        acceptedFiles.slice(0, 5).map(async (f) => ({
+          name: f.name,
+          dataUrl: await fileToDataUrl(f),
+        })),
+      )
+        .then(onMultiLocalUpload)
+        .catch(() =>
+          onUploadError(new Error("Could not read one of the selected photos.")),
+        );
+      return;
+    }
+
     const file = acceptedFiles[0];
     if (preferLocalOnly && onLocalOnlyUpload) {
       onUploadStart();
@@ -85,8 +111,8 @@ export default function UploadCard({
   const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
     onDrop,
     accept: ACCEPT,
-    maxFiles: 1,
-    multiple: false,
+    maxFiles: 5,
+    multiple: true,
     disabled: uploadStatus === "uploading",
   });
 
@@ -132,10 +158,10 @@ export default function UploadCard({
 
       <div className="text-center">
         <p className="text-base font-semibold text-white">
-          Drop any photo here to start editing
+          Drop 1 photo to edit — or 2+ photos to combine
         </p>
         <p className="mt-1 text-xs text-white/50">
-          Portraits, products, travel, rooms — JPG, PNG, or WEBP
+          Combine people into one scene, swap outfits, or edit anything · JPG, PNG, WEBP
         </p>
         {preferLocalOnly && (
           <p className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300">
@@ -173,13 +199,31 @@ export default function UploadCard({
             )}
           >
             <Upload className="h-4 w-4" />
-            Choose Photo
+            Choose Photo(s)
           </button>
 
           <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
             <span className="text-[11px] text-white/40 mr-0.5">
               Or try a sample:
             </span>
+            {onSelectDuoSample && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const personA = SAMPLE_PHOTOS[0];
+                  const personB =
+                    SAMPLE_PHOTOS.find((s) => s.id === "portrait-man") ||
+                    SAMPLE_PHOTOS[1];
+                  onSelectDuoSample(personA, personB);
+                }}
+                className="inline-flex items-center gap-1 rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 hover:border-cyan-300/60 transition cursor-pointer"
+                title="Open 2 sample people together in Multi-Photo Scene Composer"
+              >
+                <Users className="h-3 w-3" />
+                Combine 2 People
+              </button>
+            )}
             {SAMPLE_PHOTOS.map((sample) => (
               <button
                 key={sample.id}

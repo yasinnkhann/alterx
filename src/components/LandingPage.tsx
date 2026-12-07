@@ -29,7 +29,9 @@ interface LandingPageProps {
   onUploadStart: () => void;
   onUploadSuccess: (result: CloudinaryUploadResult) => void;
   onLocalOnlyUpload: (dataUrl: string) => void;
+  onMultiLocalUpload: (photos: Array<{ dataUrl: string; name: string }>) => void;
   onSelectSample: (sample: SamplePhoto, preset?: StudioPreset) => void;
+  onSelectDuoSample: (sampleA: SamplePhoto, sampleB: SamplePhoto) => void;
   onOpenSetupModal?: () => void;
 }
 
@@ -108,7 +110,9 @@ export function LandingPage({
   onUploadStart,
   onUploadSuccess,
   onLocalOnlyUpload,
+  onMultiLocalUpload,
   onSelectSample,
+  onSelectDuoSample,
   onOpenSetupModal,
 }: LandingPageProps) {
   const handleUploadClick = () => {
@@ -195,7 +199,9 @@ export function LandingPage({
                   onUploadStart={onUploadStart}
                   onUploadSuccess={onUploadSuccess}
                   onLocalOnlyUpload={onLocalOnlyUpload}
+                  onMultiLocalUpload={onMultiLocalUpload}
                   onSelectSample={(sample) => onSelectSample(sample)}
+                  onSelectDuoSample={onSelectDuoSample}
                   preferLocalOnly={localConnected}
                   compact={true}
                 />

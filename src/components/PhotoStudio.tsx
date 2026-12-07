@@ -4,6 +4,8 @@ import type {
   EditEngine,
   EditHistoryItem,
   LocalAiHealth,
+  LocalAspectRatio,
+  LocalComposeMode,
   LocalEditJobStatus,
   LocalModelId,
   LocalOperation,
@@ -14,12 +16,14 @@ import type {
   PhotoLayerInput,
   PortraitFilter,
   PresetCategory,
+  SamplePhoto,
   StudioPreset,
 } from "../types";
 import { AsyncHeadshotImage } from "./AsyncHeadshotImage";
 import { BeforeAfterSlider } from "./BeforeAfterSlider";
 import { LinkedInSimulator } from "./LinkedInSimulator";
 import { MicroTuningPanel } from "./MicroTuningPanel";
+import { MultiPhotoTray } from "./MultiPhotoTray";
 import { PortraitFilterBar } from "./PortraitFilterBar";
 import { StudioExportPanel } from "./StudioExportPanel";
 
@@ -27,6 +31,14 @@ const BrushMaskEditor = lazy(() =>
   import("./BrushMaskEditor").then((m) => ({ default: m.BrushMaskEditor })),
 );
 import { CURATED_STUDIO_PRESETS, isCreativeScenePrompt } from "../lib/studio-engine";
+import {
+  buildQuickMultiPhotoIdeas,
+  defaultSubjectLabel,
+  labelToTag,
+  LOCAL_ASPECT_RATIO_OPTIONS,
+  MAX_EXTRA_CAST_PHOTOS,
+  MULTI_PHOTO_PRESETS,
+} from "../lib/multi-photo";
 import {
   getMicroTuningCssFilter,
   getVignetteOverlayStyle,
@@ -71,6 +83,7 @@ import {
   Terminal,
   Trash2,
   Unlock,
+  Users,
   Wand2,
   X,
   Zap,
@@ -92,6 +105,8 @@ interface PhotoStudioProps {
   // Source & URLs
   publicId: string | null;
   originalPreviewUrl: string | null;
+  primarySubjectLabel: string;
+  onPrimarySubjectLabelChange: (label: string) => void;
   activeResultUrl: string | null;
   cloudResultUrl: string | null;
   localResultUrl: string | null;
@@ -113,6 +128,10 @@ interface PhotoStudioProps {
   onLocalModelChange: (model: LocalModelId) => void;
   localResolution: number;
   onLocalResolutionChange: (res: number) => void;
+  localAspectRatio: LocalAspectRatio;
+  onLocalAspectRatioChange: (ratio: LocalAspectRatio) => void;
+  localComposeMode: LocalComposeMode;
+  onLocalComposeModeChange: (mode: LocalComposeMode) => void;
   localStrength: number;
   onLocalStrengthChange: (strength: number) => void;
   localAutoMask: string;
@@ -123,6 +142,10 @@ interface PhotoStudioProps {
   onClearBrushMask: () => void;
   localReferenceImages: LocalReferenceImage[];
   onAddReferenceFiles: (files: FileList | File[]) => Promise<void>;
+  onAddReferenceFromUrl: (name: string, url: string, customLabel?: string) => void;
+  onRenameReferenceImage: (id: string, label: string) => void;
+  onPromoteReferenceToPrimary: (id: string) => void;
+  onRemovePrimaryCastPhoto: () => void;
   onRemoveReferenceImage: (id: string) => void;
   onClearReferenceImages: () => void;
   localNegativePrompt: string;
@@ -150,7 +173,16 @@ interface PhotoStudioProps {
   localLastOperation: LocalOperation;
   chainLocalEdits: boolean;
   onChainLocalEditsChange: (v: boolean) => void;
-  onRunLocalPrompt: (prompt: string) => void;
+  onRunLocalPrompt: (
+    prompt: string,
+    options?: {
+      overrideAutoMask?: string;
+      overrideSourceUrl?: string;
+      overrideAspectRatio?: LocalAspectRatio;
+      forceComposeCast?: boolean;
+      forceNewSeed?: boolean;
+    },
+  ) => void;
   onRegenerateLocalEdit: () => void;
   onRunLocalUpscale: (scale?: string) => void;
   onRunLocalCutout: () => void;
@@ -222,6 +254,8 @@ const LOCAL_PROMPT_IDEAS = [
 export function PhotoStudio({
   publicId,
   originalPreviewUrl,
+  primarySubjectLabel,
+  onPrimarySubjectLabelChange,
   activeResultUrl,
   cloudResultUrl,
   localResultUrl,
@@ -241,6 +275,10 @@ export function PhotoStudio({
   onLocalModelChange,
   localResolution,
   onLocalResolutionChange,
+  localAspectRatio,
+  onLocalAspectRatioChange,
+  localComposeMode,
+  onLocalComposeModeChange,
   localStrength,
   onLocalStrengthChange,
   localAutoMask,
@@ -251,6 +289,10 @@ export function PhotoStudio({
   onClearBrushMask,
   localReferenceImages,
   onAddReferenceFiles,
+  onAddReferenceFromUrl,
+  onRenameReferenceImage,
+  onPromoteReferenceToPrimary,
+  onRemovePrimaryCastPhoto,
   onRemoveReferenceImage,
   onClearReferenceImages,
   localNegativePrompt,
@@ -335,6 +377,7 @@ export function PhotoStudio({
   const [brushMaskOpen, setBrushMaskOpen] = useState(false);
   const [showProControls, setShowProControls] = useState(false);
   const refFileInputRef = useRef<HTMLInputElement | null>(null);
+  const localPromptInputRef = useRef<HTMLInputElement | null>(null);
   const [cloudTool, setCloudTool] = useState<CloudToolMode>("smart");
   const [smartPrompt, setSmartPrompt] = useState("");
   const [parsingSmart, setParsingSmart] = useState(false);
@@ -351,11 +394,46 @@ export function PhotoStudio({
   const localConnected = Boolean(localHealth?.ok && localHealth.mfluxInstalled);
   const isLocalGenerating =
     localJob?.status === "queued" || localJob?.status === "running";
+  const isMultiPhotoMode = localReferenceImages.length > 0;
+  const castTags = [
+    labelToTag(primarySubjectLabel || defaultSubjectLabel(1), 1),
+    ...localReferenceImages.map((ref, idx) =>
+      labelToTag(ref.label || defaultSubjectLabel(idx + 2), idx + 2),
+    ),
+  ];
 
-  // Ensure user always starts at the top of Photo Studio
+  const handleInsertCastTag = (tag: string) => {
+    const input = localPromptInputRef.current;
+    if (!input) {
+      setLocalPrompt((prev) =>
+        prev.trim() ? `${prev.trim()} ${tag} ` : `${tag} `,
+      );
+      return;
+    }
+    const start = input.selectionStart ?? localPrompt.length;
+    const end = input.selectionEnd ?? localPrompt.length;
+    const before = localPrompt.slice(0, start);
+    const after = localPrompt.slice(end);
+    const needsSpaceBefore = before.length > 0 && !/\s$/.test(before);
+    const needsSpaceAfter = after.length === 0 || !/^\s/.test(after);
+    const insertion = `${needsSpaceBefore ? " " : ""}${tag}${needsSpaceAfter ? " " : ""}`;
+    const nextValue = `${before}${insertion}${after}`;
+    setLocalPrompt(nextValue);
+    const nextCursor = before.length + insertion.length;
+    requestAnimationFrame(() => {
+      input.focus();
+      input.setSelectionRange(nextCursor, nextCursor);
+    });
+  };
+
+  const handleAddSampleToCast = (sample: SamplePhoto) => {
+    onAddReferenceFromUrl(sample.label, sample.secureUrl);
+  };
+
+  // Ensure user always starts at the top of Photo Studio on initial mount
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-  }, [publicId, originalPreviewUrl]);
+  }, []);
 
   // Photoshop-style keyboard shortcut: hold Space to peek at Original photo
   useEffect(() => {
@@ -836,27 +914,116 @@ export function PhotoStudio({
                       />
                     </div>
                   ) : viewMode === "result" ? (
-                    <div
-                      className={cn(
-                        "relative mx-auto max-w-2xl overflow-hidden rounded-xl border border-white/10",
-                        hasTransparentCutout
-                          ? "bg-[repeating-conic-gradient(#1f2937_0%_25%,#111827_0%_50%)] bg-[length:20px_20px]"
-                          : "bg-black/40",
-                      )}
-                    >
-                      {peekingOriginal && (
-                        <div className="pointer-events-none absolute top-3 left-3 z-10 rounded-full bg-black/75 border border-white/20 px-3 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
-                          Showing Original · Release Space
+                    engine === "local" && isMultiPhotoMode && !localResultUrl ? (
+                      /* Multi-Photo Scene Cast Stage (before first generation) */
+                      <div className="space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                          <div className="inline-flex items-center gap-2 text-xs font-semibold text-cyan-200">
+                            <Users className="h-4 w-4 text-cyan-400" />
+                            <span>
+                              Ready to Combine {1 + localReferenceImages.length} Photos
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-white/50">
+                            Output frame:{" "}
+                            <strong className="text-white/80">
+                              {localAspectRatio === "auto"
+                                ? "Auto"
+                                : localAspectRatio}
+                            </strong>
+                          </span>
                         </div>
-                      )}
-                      <img
-                        src={displayedResultUrl || activeResultUrl}
-                        alt={peekingOriginal ? "Original photo" : "Edited result"}
-                        className="mx-auto max-h-[600px] w-full object-contain"
-                        style={{ filter: peekingOriginal ? "none" : cssFilter }}
-                      />
-                      {!peekingOriginal && <div style={vignetteStyle} />}
-                    </div>
+
+                        <div
+                          className={cn(
+                            "grid gap-3 mx-auto",
+                            localReferenceImages.length === 1
+                              ? "grid-cols-2 max-w-2xl"
+                              : localReferenceImages.length === 2
+                                ? "grid-cols-3 max-w-3xl"
+                                : "grid-cols-2 sm:grid-cols-4 max-w-3xl",
+                          )}
+                        >
+                          {/* Primary Subject Card */}
+                          <div className="relative overflow-hidden rounded-xl border border-emerald-500/35 bg-black/50">
+                            <img
+                              src={originalPreviewUrl}
+                              alt={primarySubjectLabel || "Person A"}
+                              className="h-56 sm:h-72 w-full object-cover"
+                            />
+                            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 pt-6 pb-2.5 flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-white truncate">
+                                {primarySubjectLabel || "Person A"}
+                              </span>
+                              <span className="rounded-md bg-emerald-500/25 border border-emerald-400/40 px-1.5 py-0.5 text-[10px] font-mono text-emerald-200 shrink-0">
+                                {castTags[0]}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Extra Subjects */}
+                          {localReferenceImages.map((ref, idx) => {
+                            const label =
+                              ref.label || defaultSubjectLabel(idx + 2);
+                            const tag = castTags[idx + 1];
+                            return (
+                              <div
+                                key={ref.id}
+                                className="relative overflow-hidden rounded-xl border border-cyan-500/35 bg-black/50"
+                              >
+                                <img
+                                  src={ref.dataUrl}
+                                  alt={label}
+                                  className="h-56 sm:h-72 w-full object-cover"
+                                />
+                                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 pt-6 pb-2.5 flex items-center justify-between gap-2">
+                                  <span className="text-xs font-semibold text-white truncate">
+                                    {label}
+                                  </span>
+                                  <span className="rounded-md bg-cyan-500/25 border border-cyan-400/40 px-1.5 py-0.5 text-[10px] font-mono text-cyan-200 shrink-0">
+                                    {tag}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <p className="text-center text-xs text-white/55">
+                          ✨ Tell AI what{" "}
+                          <span className="font-mono text-emerald-300">
+                            {castTags[0]}
+                          </span>{" "}
+                          and{" "}
+                          <span className="font-mono text-cyan-300">
+                            {castTags[1]}
+                          </span>{" "}
+                          should do together below — or click a 1-click Duo Scene preset on the right.
+                        </p>
+                      </div>
+                    ) : (
+                      <div
+                        className={cn(
+                          "relative mx-auto max-w-2xl overflow-hidden rounded-xl border border-white/10",
+                          hasTransparentCutout
+                            ? "bg-[repeating-conic-gradient(#1f2937_0%_25%,#111827_0%_50%)] bg-[length:20px_20px]"
+                            : "bg-black/40",
+                        )}
+                      >
+                        {peekingOriginal && (
+                          <div className="pointer-events-none absolute top-3 left-3 z-10 rounded-full bg-black/75 border border-white/20 px-3 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
+                            Showing Original · Release Space
+                          </div>
+                        )}
+                        <img
+                          src={displayedResultUrl || activeResultUrl}
+                          alt={peekingOriginal ? "Original photo" : "Edited result"}
+                          className="mx-auto max-h-[600px] w-full object-contain"
+                          style={{ filter: peekingOriginal ? "none" : cssFilter }}
+                        />
+                        {!peekingOriginal && <div style={vignetteStyle} />}
+                      </div>
+                    )
                   ) : viewMode === "side" ? (
                     <div className="space-y-3">
                       {canComparePrevious && (
@@ -875,7 +1042,7 @@ export function PhotoStudio({
                                   : "text-white/60 hover:text-white",
                               )}
                             >
-                              Original Photo
+                              {isMultiPhotoMode ? "Source Cast" : "Original Photo"}
                             </button>
                             <button
                               type="button"
@@ -895,15 +1062,51 @@ export function PhotoStudio({
                       <div className="grid gap-5 md:grid-cols-2">
                         <div>
                           <p className="mb-2 text-xs font-medium text-white/50">
-                            Before ({effectiveBeforeLabel})
+                            {engine === "local" &&
+                            isMultiPhotoMode &&
+                            compareTarget === "original"
+                              ? `Source Cast (${1 + localReferenceImages.length} photos)`
+                              : `Before (${effectiveBeforeLabel})`}
                           </p>
-                          <div className="overflow-hidden rounded-xl bg-black/40 border border-white/10">
-                            <img
-                              src={effectiveBeforeUrl || originalPreviewUrl}
-                              alt={effectiveBeforeLabel}
-                              className="max-h-[520px] w-full object-contain"
-                            />
-                          </div>
+                          {engine === "local" &&
+                          isMultiPhotoMode &&
+                          compareTarget === "original" ? (
+                            <div className="grid grid-cols-2 gap-2 rounded-xl bg-black/40 border border-white/10 p-2">
+                              <div className="relative overflow-hidden rounded-lg border border-emerald-500/30">
+                                <img
+                                  src={originalPreviewUrl}
+                                  alt={primarySubjectLabel}
+                                  className="h-44 w-full object-cover"
+                                />
+                                <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-mono text-emerald-200">
+                                  {castTags[0]}
+                                </span>
+                              </div>
+                              {localReferenceImages.map((ref, idx) => (
+                                <div
+                                  key={ref.id}
+                                  className="relative overflow-hidden rounded-lg border border-cyan-500/30"
+                                >
+                                  <img
+                                    src={ref.dataUrl}
+                                    alt={ref.label}
+                                    className="h-44 w-full object-cover"
+                                  />
+                                  <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-mono text-cyan-200">
+                                    {castTags[idx + 1]}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="overflow-hidden rounded-xl bg-black/40 border border-white/10">
+                              <img
+                                src={effectiveBeforeUrl || originalPreviewUrl}
+                                alt={effectiveBeforeLabel}
+                                className="max-h-[520px] w-full object-contain"
+                              />
+                            </div>
+                          )}
                         </div>
                         <div>
                           <p className="mb-2 text-xs font-medium text-indigo-400">
@@ -1157,20 +1360,27 @@ export function PhotoStudio({
                     />
                     <button
                       type="button"
-                      disabled={isLocalGenerating || localReferenceImages.length >= 3}
+                      disabled={
+                        isLocalGenerating ||
+                        localReferenceImages.length >= MAX_EXTRA_CAST_PHOTOS
+                      }
                       onClick={() => refFileInputRef.current?.click()}
                       className={cn(
                         "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-medium transition cursor-pointer border",
-                        localReferenceImages.length > 0
+                        isMultiPhotoMode
                           ? "border-cyan-500/50 bg-cyan-500/15 text-cyan-200"
-                          : "border-white/10 bg-white/[0.04] text-white/75 hover:bg-white/10 hover:text-white",
+                          : "border-cyan-500/30 bg-cyan-500/[0.08] text-cyan-200 hover:bg-cyan-500/20 hover:border-cyan-400/50",
                       )}
-                      title="Add up to 3 extra reference photos (e.g. a jacket, car, background, or friend) and reference them as 'image 2', 'image 3'"
+                      title="Combine up to 5 photos (e.g. Person A + Person B, an outfit, pet, or background) into one AI scene"
                     >
-                      <ImagePlus className="h-3.5 w-3.5 text-cyan-400" />
-                      {localReferenceImages.length > 0
-                        ? `Ref Photos (${localReferenceImages.length}/3)`
-                        : "+ Ref Photo"}
+                      {isMultiPhotoMode ? (
+                        <Users className="h-3.5 w-3.5 text-cyan-300" />
+                      ) : (
+                        <ImagePlus className="h-3.5 w-3.5 text-cyan-400" />
+                      )}
+                      {isMultiPhotoMode
+                        ? `Scene Cast (${1 + localReferenceImages.length}/${1 + MAX_EXTRA_CAST_PHOTOS})`
+                        : "+ Combine Photos"}
                     </button>
 
                     <button
@@ -1235,61 +1445,34 @@ export function PhotoStudio({
                     </div>
                   )}
 
-                  {/* Active Multi-Photo Reference Strip */}
-                  {localReferenceImages.length > 0 && (
-                    <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/[0.07] p-2.5 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-medium text-cyan-200">
-                          Multi-Photo Compositing — refer to them as{" "}
-                          <code className="text-white">image 2</code>
-                          {localReferenceImages.length > 1 ? ", image 3" : ""} in your prompt
-                        </span>
-                        <button
-                          type="button"
-                          onClick={onClearReferenceImages}
-                          className="text-[10px] text-white/50 hover:text-red-300 cursor-pointer"
-                        >
-                          Clear all
-                        </button>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-black/40 px-2 py-1 text-[10px] text-white/75">
-                          <span className="font-semibold text-emerald-300">Image 1</span>
-                          <span>Main Canvas</span>
-                        </div>
-                        {localReferenceImages.map((ref, idx) => (
-                          <div
-                            key={ref.id}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-black/50 pr-1.5 pl-1 py-1 text-[10px] text-white"
-                          >
-                            <img
-                              src={ref.dataUrl}
-                              alt={ref.name}
-                              className="h-6 w-6 rounded object-cover"
-                            />
-                            <span className="font-semibold text-cyan-300">
-                              Image {idx + 2}
-                            </span>
-                            <span className="max-w-[90px] truncate text-white/70">
-                              {ref.name}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onRemoveReferenceImage(ref.id)}
-                              className="rounded p-0.5 text-white/50 hover:bg-red-500/20 hover:text-red-300 cursor-pointer"
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
+                  {/* Active Multi-Photo Scene Cast Board */}
+                  {isMultiPhotoMode && originalPreviewUrl && (
+                    <MultiPhotoTray
+                      primaryImageUrl={originalPreviewUrl}
+                      primaryLabel={primarySubjectLabel}
+                      onPrimaryLabelChange={onPrimarySubjectLabelChange}
+                      onRemovePrimary={onRemovePrimaryCastPhoto}
+                      referenceImages={localReferenceImages}
+                      onAddFiles={onAddReferenceFiles}
+                      onAddSamplePhoto={handleAddSampleToCast}
+                      onRenameReference={onRenameReferenceImage}
+                      onPromoteToPrimary={onPromoteReferenceToPrimary}
+                      onRemoveReference={onRemoveReferenceImage}
+                      onClearAllReferences={onClearReferenceImages}
+                      onInsertTag={handleInsertCastTag}
+                      onTriggerFilePicker={() => refFileInputRef.current?.click()}
+                      composeMode={localComposeMode}
+                      onComposeModeChange={onLocalComposeModeChange}
+                      hasGeneratedResult={Boolean(localResultUrl)}
+                      disabled={isLocalGenerating}
+                    />
                   )}
 
                   {/* Main Prompt Input + Generate + Retry New Seed */}
                   <div className="flex flex-col sm:flex-row gap-2">
                     <div className="relative flex-1">
                       <input
+                        ref={localPromptInputRef}
                         type="text"
                         value={localPrompt}
                         onChange={(e) => setLocalPrompt(e.target.value)}
@@ -1300,8 +1483,10 @@ export function PhotoStudio({
                           }
                         }}
                         placeholder={
-                          localReferenceImages.length > 0
-                            ? "e.g. 'Put me wearing the jacket from image 2 in a warm sunlit coffee shop'"
+                          isMultiPhotoMode
+                            ? localComposeMode === "refine" && localResultUrl
+                              ? "Refine the generated scene... e.g. 'Make the lighting warmer' or 'Add sunglasses'"
+                              : `Describe what ${castTags[0]} and ${castTags[1]} should do together... e.g. '${castTags[0]} and ${castTags[1]} laughing at a sunny coffee shop'`
                             : localResultUrl && chainLocalEdits
                               ? "Describe a follow-up edit... e.g. 'Change the lightsaber to purple' or 'Place me on Tatooine'"
                               : "Describe any edit... e.g. 'Change my jacket to black leather, put me in Paris at golden hour'"
@@ -1326,12 +1511,18 @@ export function PhotoStudio({
                         className={cn(
                           "inline-flex flex-1 sm:flex-initial items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-white transition cursor-pointer shadow-lg",
                           localPrompt.trim() && !isLocalGenerating
-                            ? "bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/25"
+                            ? isMultiPhotoMode &&
+                              (localComposeMode === "cast" || !localResultUrl)
+                              ? "bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 shadow-cyan-600/25"
+                              : "bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/25"
                             : "bg-white/10 text-white/40 cursor-not-allowed",
                         )}
                       >
                         <Sparkles className="h-4 w-4" />
-                        Generate Edit
+                        {isMultiPhotoMode &&
+                        (localComposeMode === "cast" || !localResultUrl)
+                          ? "Combine Scene"
+                          : "Generate Edit"}
                       </button>
 
                       {localResultUrl && localLastPrompt && !isLocalGenerating && (
@@ -1354,15 +1545,22 @@ export function PhotoStudio({
                       <span className="text-[10px] text-white/40 uppercase font-semibold tracking-wider">
                         Try:
                       </span>
-                      {(activeSamplePrompts.length > 0
-                        ? activeSamplePrompts
-                        : LOCAL_PROMPT_IDEAS.slice(0, 4)
+                      {(isMultiPhotoMode
+                        ? buildQuickMultiPhotoIdeas(castTags)
+                        : activeSamplePrompts.length > 0
+                          ? activeSamplePrompts
+                          : LOCAL_PROMPT_IDEAS.slice(0, 4)
                       ).map((idea) => (
                         <button
                           key={idea}
                           type="button"
                           onClick={() => setLocalPrompt(idea)}
-                          className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[10px] text-white/70 hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-200 transition cursor-pointer truncate max-w-[260px]"
+                          className={cn(
+                            "rounded-full border px-2.5 py-0.5 text-[10px] transition cursor-pointer truncate max-w-[290px]",
+                            isMultiPhotoMode
+                              ? "border-cyan-500/25 bg-cyan-500/[0.06] text-cyan-200/85 hover:border-cyan-400/50 hover:bg-cyan-500/15 hover:text-cyan-100"
+                              : "border-white/10 bg-white/[0.04] text-white/70 hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-200",
+                          )}
                         >
                           {idea}
                         </button>
@@ -1392,8 +1590,29 @@ export function PhotoStudio({
                       ))}
                     </div>
 
-                    {/* Multi-turn Chaining Toggle */}
-                    {localResultUrl && (
+                    {/* Output Aspect Ratio / Framing */}
+                    <div className="flex items-center gap-1">
+                      <span className="text-white/45">Frame:</span>
+                      {LOCAL_ASPECT_RATIO_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          title={opt.hint}
+                          onClick={() => onLocalAspectRatioChange(opt.id)}
+                          className={cn(
+                            "rounded px-1.5 py-0.5 transition cursor-pointer border",
+                            localAspectRatio === opt.id
+                              ? "border-cyan-500 bg-cyan-600/30 text-cyan-100"
+                              : "border-white/10 bg-white/5 text-white/50 hover:text-white",
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Multi-turn Chaining Toggle (single-photo mode only; multi-photo uses Cast vs Refine switch) */}
+                    {localResultUrl && !isMultiPhotoMode && (
                       <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                         <input
                           type="checkbox"
@@ -2369,6 +2588,18 @@ export function PhotoStudio({
                     </button>
                   </div>
 
+                  {!isMultiPhotoMode && (
+                    <button
+                      type="button"
+                      disabled={isLocalGenerating || !localConnected}
+                      onClick={() => refFileInputRef.current?.click()}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/20 transition cursor-pointer disabled:opacity-40"
+                    >
+                      <Users className="h-3.5 w-3.5 text-cyan-300" />
+                      + Combine With Another Photo
+                    </button>
+                  )}
+
                   {localConnected && (
                     <button
                       type="button"
@@ -2379,6 +2610,51 @@ export function PhotoStudio({
                       Open Saved Mac Library ({galleryCount})
                     </button>
                   )}
+                </div>
+              )}
+
+              {/* Dedicated Multi-Photo Scene Presets (when 2+ photos are loaded) */}
+              {engine === "local" && isMultiPhotoMode && (
+                <div className="glass-card border border-cyan-500/30 bg-cyan-500/[0.04] p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-cyan-200 flex items-center gap-1.5">
+                      <Users className="h-3.5 w-3.5 text-cyan-400" />
+                      1-Click Duo &amp; Multi-Photo Scenes
+                    </h3>
+                    <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200">
+                      {1 + localReferenceImages.length} photos
+                    </span>
+                  </div>
+                  <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+                    {MULTI_PHOTO_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        disabled={isLocalGenerating || !localConnected}
+                        onClick={() => {
+                          const builtPrompt = preset.buildPrompt(castTags);
+                          setLocalPrompt(builtPrompt);
+                          onRunLocalPrompt(builtPrompt, {
+                            overrideAspectRatio: preset.recommendedAspect,
+                            forceComposeCast: true,
+                          });
+                        }}
+                        className="w-full rounded-xl border border-white/10 bg-black/30 p-3 text-left hover:border-cyan-400/50 hover:bg-cyan-500/10 transition cursor-pointer disabled:opacity-45"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-white">
+                            {preset.name}
+                          </span>
+                          <span className="rounded bg-cyan-500/15 border border-cyan-500/25 px-1.5 py-0.5 text-[9px] font-medium text-cyan-200">
+                            {preset.badge} · {preset.recommendedAspect}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-white/55 line-clamp-2">
+                          {preset.description}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 
