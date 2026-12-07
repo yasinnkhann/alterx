@@ -198,8 +198,21 @@ function classifyError(err: unknown): {
     };
   }
   if (
+    lower.includes("limit: 0") ||
+    lower.includes("free tier") ||
+    lower.includes("ai.dev/rate-limit")
+  ) {
+    return {
+      status: 402,
+      code: "FREE_TIER_NO_IMAGE_QUOTA",
+      message:
+        "Your Google AI Studio key is on the Free Tier, which has 0 quota for Gemini Nano Banana image generation. Enable Pay-as-you-go billing in Google AI Studio (~$0.03/image) or add credits in Vercel AI Gateway.",
+    };
+  }
+  if (
     lower.includes("429") ||
     lower.includes("rate limit") ||
+    lower.includes("too_many_requests") ||
     lower.includes("resource_exhausted") ||
     lower.includes("quota")
   ) {
@@ -335,25 +348,34 @@ export async function POST(request: Request): Promise<Response> {
 
     if (directApiKey) {
       provider = byokKey ? "gemini-byok" : "gemini-direct";
-      const ai = new GoogleGenAI({ apiKey: directApiKey });
-
-      const interaction = await ai.interactions.create({
-        model,
-        input: [
-          { type: "text", text: prompt },
-          ...resolvedImages.map((img) => ({
-            type: "image" as const,
-            mime_type: img.mimeType,
-            data: img.base64,
-          })),
-        ],
-        response_format: {
-          type: "image",
-          mime_type: "image/jpeg",
-          ...(aspectRatio !== "auto" ? { aspect_ratio: aspectRatio } : {}),
-          image_size: imageSize,
-        },
+      const ai = new GoogleGenAI({
+        apiKey: directApiKey,
+        apiVersion: "v1beta",
       });
+
+      const interaction = await ai.interactions.create(
+        {
+          model,
+          input: [
+            { type: "text", text: prompt },
+            ...resolvedImages.map((img) => ({
+              type: "image" as const,
+              mime_type: img.mimeType,
+              data: img.base64,
+            })),
+          ],
+          response_format: {
+            type: "image",
+            mime_type: "image/jpeg",
+            ...(aspectRatio !== "auto" ? { aspect_ratio: aspectRatio } : {}),
+            image_size: imageSize,
+          },
+        },
+        {
+          // Avoid 34s SDK backoff loops on hard Free Tier (limit: 0) or billing errors
+          retries: { strategy: "none" },
+        },
+      );
 
       const outImg = interaction.output_image;
       if (!outImg?.data) {

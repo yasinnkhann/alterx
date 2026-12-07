@@ -1032,8 +1032,20 @@ export function PhotoStudio({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {cloudAiJob.errorCode === "FREE_TIER_NO_IMAGE_QUOTA" && (
+                    <a
+                      href="https://aistudio.google.com/api-keys"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-400/45 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 transition"
+                    >
+                      Enable AI Studio Billing
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
                   {(cloudAiJob.errorCode === "INSUFFICIENT_CREDITS" ||
-                    cloudAiJob.errorCode === "VERIFICATION_REQUIRED") && (
+                    cloudAiJob.errorCode === "VERIFICATION_REQUIRED" ||
+                    cloudAiJob.errorCode === "FREE_TIER_NO_IMAGE_QUOTA") && (
                     <a
                       href="https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway&title=AI+Gateway"
                       target="_blank"
@@ -1047,7 +1059,8 @@ export function PhotoStudio({
                   {(cloudAiJob.errorCode === "MISSING_API_KEY" ||
                     cloudAiJob.errorCode === "INVALID_API_KEY" ||
                     cloudAiJob.errorCode === "INSUFFICIENT_CREDITS" ||
-                    cloudAiJob.errorCode === "VERIFICATION_REQUIRED") && (
+                    cloudAiJob.errorCode === "VERIFICATION_REQUIRED" ||
+                    cloudAiJob.errorCode === "FREE_TIER_NO_IMAGE_QUOTA") && (
                     <button
                       type="button"
                       onClick={() => setShowCloudKeyPanel(true)}
