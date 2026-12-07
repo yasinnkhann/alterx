@@ -49,6 +49,7 @@ import {
 } from "../lib/local-ai";
 import {
   compileMultiPhotoPrompt,
+  compileMultiPhotoRefinePrompt,
   defaultSubjectLabel,
   MAX_EXTRA_CAST_PHOTOS,
 } from "../lib/multi-photo";
@@ -700,6 +701,7 @@ export function useStudio() {
     prompt: string;
     sourceImage: string;
     useCastReferences?: boolean;
+    refineWithCastAnchor?: boolean;
     overrideAutoMask?: string;
     overrideAspectRatio?: LocalAspectRatio;
     forceNewSeed?: boolean;
@@ -717,6 +719,15 @@ export function useStudio() {
         opts.useCastReferences &&
         localReferenceImages.length > 0,
     );
+    const primaryAnchorUrl = localBaseUrl || originalUrl;
+    const includeRefineAnchor = Boolean(
+      opts.operation === "edit" &&
+        !includeCastRefs &&
+        opts.refineWithCastAnchor &&
+        primaryAnchorUrl &&
+        primaryAnchorUrl !== opts.sourceImage,
+    );
+    const hasExtraRefs = includeCastRefs || includeRefineAnchor;
 
     setEngine("local");
     setLocalLastSourceUrl(opts.sourceImage);
@@ -733,7 +744,9 @@ export function useStudio() {
       progress: 0,
       stage: includeCastRefs
         ? `Preparing ${localReferenceImages.length + 1} photos for Apple Silicon GPU...`
-        : "Connecting to your Mac's Apple Silicon GPU...",
+        : includeRefineAnchor
+          ? "Preparing result + face anchor for Apple Silicon GPU..."
+          : "Connecting to your Mac's Apple Silicon GPU...",
       elapsed: 0,
       logs: [],
     });
@@ -770,7 +783,18 @@ export function useStudio() {
               localModel,
               localCastGrouping,
             )
-          : opts.prompt;
+          : includeRefineAnchor
+            ? compileMultiPhotoRefinePrompt(opts.prompt, 1, localModel)
+            : opts.prompt;
+
+      const resolvedStrength =
+        opts.operation === "edit" && localModel === "qwen-2.1-turbo"
+          ? includeCastRefs && !localMaskDataUrl
+            ? 1.0
+            : includeRefineAnchor && !localMaskDataUrl && localStrength >= 0.99
+              ? 0.74
+              : localStrength
+          : undefined;
 
       const { jobId } = await startLocalEdit({
         operation: opts.operation,
@@ -778,7 +802,9 @@ export function useStudio() {
         imageUrl: !isDataUrl ? opts.sourceImage : undefined,
         referenceImages: includeCastRefs
           ? localReferenceImages.map((r) => r.dataUrl)
-          : undefined,
+          : includeRefineAnchor && primaryAnchorUrl
+            ? [primaryAnchorUrl]
+            : undefined,
         maskDataUrl:
           opts.operation === "edit" &&
           localModel === "qwen-2.1-turbo" &&
@@ -794,18 +820,13 @@ export function useStudio() {
         model: localModel,
         autoMask:
           opts.operation === "edit" &&
-          !includeCastRefs &&
+          !hasExtraRefs &&
           localModel === "qwen-2.1-turbo" &&
           !localMaskDataUrl &&
           effectiveAutoMask.trim()
             ? effectiveAutoMask.trim()
             : undefined,
-        strength:
-          opts.operation === "edit" && localModel === "qwen-2.1-turbo"
-            ? includeCastRefs && !localMaskDataUrl
-              ? 1.0
-              : localStrength
-            : undefined,
+        strength: resolvedStrength,
         resolution: localResolution,
         aspectRatio:
           opts.operation === "edit" ? effectiveAspectRatio : undefined,
@@ -822,13 +843,16 @@ export function useStudio() {
           opts.operation === "edit" && localLoraPath.trim()
             ? localLoraScale
             : undefined,
+        // Never run Qwen3-VL prompt rewriter on multi-photo edits (it strips <imageN> tags
+        // and locks pose/background back to Photo 1).
         enhancePrompt:
           opts.operation === "edit" &&
+          !hasExtraRefs &&
           localModel === "qwen-2.1-turbo" &&
           localEnhancePrompt,
         verify:
           opts.operation === "edit" &&
-          !includeCastRefs &&
+          !hasExtraRefs &&
           localModel === "qwen-2.1-turbo" &&
           localVerify,
         upscaleFactor: opts.upscaleFactor,
@@ -970,6 +994,7 @@ export function useStudio() {
       prompt: cleanPrompt,
       sourceImage,
       useCastReferences: useCast,
+      refineWithCastAnchor: Boolean(hasCast && !useCast && localResultUrl),
       overrideAutoMask: options?.overrideAutoMask,
       overrideAspectRatio: options?.overrideAspectRatio,
       forceNewSeed: options?.forceNewSeed,
@@ -981,13 +1006,21 @@ export function useStudio() {
     if (!localLastPrompt.trim()) return;
     const retrySource = localLastSourceUrl || localBaseUrl || originalUrl;
     if (!retrySource) return;
+    const retryUseCast = localLastUsedCast && localReferenceImages.length > 0;
+    const retryRefineAnchor = Boolean(
+      !retryUseCast &&
+        localReferenceImages.length > 0 &&
+        localLastSourceUrl &&
+        localLastSourceUrl !== (localBaseUrl || originalUrl),
+    );
     setLocalSeedLocked(false);
     setLocalSeed("");
     await executeLocalJob({
       operation: "edit",
       prompt: localLastPrompt,
       sourceImage: retrySource,
-      useCastReferences: localLastUsedCast && localReferenceImages.length > 0,
+      useCastReferences: retryUseCast,
+      refineWithCastAnchor: retryRefineAnchor,
       forceNewSeed: true,
     });
   };

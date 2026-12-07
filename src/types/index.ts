@@ -32,6 +32,7 @@ export type LocalOperation =
 
 export type LocalStyleMode =
   | ""
+  | "candid"
   | "identity"
   | "portrait"
   | "cinematic"

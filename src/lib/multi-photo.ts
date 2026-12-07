@@ -140,17 +140,17 @@ export function compileMultiPhotoPrompt(
   // MODE 1: All photos are reference angles of the EXACT SAME COUPLE (2 people)
   if (grouping === "same_couple") {
     const body = trimmed.replace(/@(?:couple|us|both)\b/gi, "the couple");
-    const header = `All ${subjects.length} reference photos (${allTokensStr}) show the EXACT SAME couple (the same two people from different angles, lighting, and distances). Generate a single cohesive, photorealistic photograph featuring ONLY these 2 people together (do not add extra people): ${body}`;
+    const header = `All ${subjects.length} reference photos (${allTokensStr}) depict the EXACT SAME 2 people from different angles. Generate a single authentic candid camera photograph featuring ONLY these 2 people in the requested scene (do not add extra people): ${body}`;
     if (hasIdentityHint) return header;
-    return `${header}. Strictly preserve both people's exact facial features, eyes, smiles, hair, skin tones, and relative height across ${allTokensStr}, with unified natural lighting and realistic shadows.`;
+    return `${header}. Match each person's exact facial structure, eyes, hair, skin tone, and body proportions from ${allTokensStr} while adapting their facial expressions naturally to fit the moment. Real unretouched skin texture with natural pores, realistic fabric creases, and natural environmental lighting and contact shadows.`;
   }
 
   // MODE 2: All photos are reference angles of the EXACT SAME SINGLE PERSON
   if (grouping === "same_person") {
     const body = trimmed.replace(/@(?:me|person|subject)\b/gi, "the person");
-    const header = `All ${subjects.length} reference photos (${allTokensStr}) show the EXACT SAME single person from different angles and lighting. Generate a single cohesive, photorealistic photograph featuring ONLY this one person: ${body}`;
+    const header = `All ${subjects.length} reference photos (${allTokensStr}) depict the EXACT SAME person from different angles. Generate a single authentic candid camera photograph featuring ONLY this person in the requested scene: ${body}`;
     if (hasIdentityHint) return header;
-    return `${header}. Strictly preserve this person's exact facial features, eyes, hair, skin tone, and build across ${allTokensStr}, with natural lighting and realistic shadows.`;
+    return `${header}. Match the person's exact facial structure, eyes, hair, skin tone, and build from ${allTokensStr} while adapting their expression naturally to fit the scene. Real unretouched skin texture with natural pores and realistic environmental lighting.`;
   }
 
   // MODE 3: Separate subjects (with automatic Smart Label Grouping for matching labels!)
@@ -251,17 +251,52 @@ export function compileMultiPhotoPrompt(
       const groupDescriptions = groups
         .map((g) => formatGroupRef(g.indices, model, false))
         .join(" and ");
-      compiled = `Create a single cohesive, photorealistic photograph featuring ONLY these ${groups.length} subjects together — ${groupDescriptions}${groupingExplanation}: ${compiled}`;
+      compiled = `Create an authentic candid camera photograph featuring ONLY these ${groups.length} subjects together — ${groupDescriptions}${groupingExplanation}: ${compiled}`;
     }
   } else if (groupingExplanation) {
     compiled = `${compiled}.${groupingExplanation}`;
   }
 
   if (!/preserve.*(face|identit)|keep.*(face|identit)/i.test(compiled)) {
-    compiled = `${compiled}. Strictly preserve the exact facial features, hair, and identity of each subject from ${allTokensStr}, with unified natural lighting, realistic scale, and cohesive shadows.`;
+    compiled = `${compiled}. Match each subject's exact facial structure, hair, and identity from ${allTokensStr} while adapting expressions naturally to the moment. Natural skin pores and unretouched lighting, realistic scale, and contact shadows.`;
   }
 
   return compiled;
+}
+
+/**
+ * Compile a refinement prompt when tweaking an already-generated multi-photo result:
+ * Image 1 = current generated scene (pose/setting/clothing preserved),
+ * Image 2+ = original source photo(s) strictly as facial identity anchors.
+ */
+export function compileMultiPhotoRefinePrompt(
+  rawPrompt: string,
+  anchorCount: number,
+  model: LocalModelId,
+): string {
+  const trimmed = rawPrompt.trim();
+  if (!trimmed) return trimmed;
+  const mainToken = imageToken(1, model);
+  if (anchorCount <= 0) {
+    return `Edit ${mainToken} strictly preserving the existing scene, composition, and people: ${trimmed}. Keep authentic candid photography realism with natural unretouched skin texture.`;
+  }
+  const anchorIndices = Array.from({ length: anchorCount }, (_, i) => i + 2);
+  const anchorList = formatTokenList(anchorIndices, model);
+  return `Edit ONLY ${mainToken} (keep the scene setting, outfits, and body composition of ${mainToken} intact): ${trimmed}. Use ${anchorList} ONLY as reference for natural facial features and realistic skin texture—do NOT revert the background, pose, or smiles back to ${anchorList}.`;
+}
+
+/** Heuristic check to catch when a user types a tweak/fix while accidentally still in New Scene mode */
+export function looksLikeRefinementPrompt(rawPrompt: string): boolean {
+  const text = rawPrompt.trim().toLowerCase();
+  if (!text) return false;
+  return (
+    /^(?:no\s+smil|don'?t\s+smil|stop\s+smil|none\s+of\s+us\s+should|make\s+the\s+|fix\s+the\s+|change\s+the\s+|remove\s+the\s+)/i.test(
+      text,
+    ) ||
+    /\b(?:looks?\s+(?:too\s+)?(?:much\s+)?like\s+ai|too\s+fake|looks?\s+fake|unnatural|not\s+looking\s+at\s+(?:the\s+)?camera|less\s+ai|make\s+it\s+more\s+real)\b/i.test(
+      text,
+    )
+  );
 }
 
 export const MULTI_PHOTO_PRESETS: MultiPhotoPreset[] = [

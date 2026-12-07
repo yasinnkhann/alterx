@@ -513,7 +513,7 @@ export function MultiPhotoTray({
         )}
       </div>
 
-      {/* Compose Source Cast vs. Refine Generated Scene Switch */}
+      {/* Compose Source Cast vs. Tweak Current Result Switch */}
       {hasGeneratedResult && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5">
           <div className="inline-flex items-center rounded-lg border border-white/10 bg-black/45 p-0.5 text-[11px]">
@@ -531,8 +531,8 @@ export function MultiPhotoTray({
             >
               <Sparkles className="h-3 w-3" />
               {isMultiAnglePack
-                ? `Use All ${totalPhotos} Angles`
-                : `Combine Cast (${totalPhotos} photos)`}
+                ? `New Scene (${totalPhotos} Angles)`
+                : `New Scene (${totalPhotos} Photos)`}
             </button>
             <button
               type="button"
@@ -545,13 +545,13 @@ export function MultiPhotoTray({
               )}
             >
               <Wand2 className="h-3 w-3" />
-              Refine Generated Scene
+              Tweak Current Result
             </button>
           </div>
-          <span className="text-[10px] text-white/50">
+          <span className="text-[10px] text-white/55">
             {composeMode === "cast"
-              ? "Next prompt creates a new scene using all original reference photos above."
-              : "Next prompt tweaks your generated scene directly (e.g. lighting, props, colors)."}
+              ? "Creates a fresh scene from your original photos above."
+              : "Edits the current result while keeping faces anchored to Photo #1."}
           </span>
         </div>
       )}

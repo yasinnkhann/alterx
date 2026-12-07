@@ -39,6 +39,7 @@ import {
   groupCastSubjects,
   labelToTag,
   LOCAL_ASPECT_RATIO_OPTIONS,
+  looksLikeRefinementPrompt,
   MAX_EXTRA_CAST_PHOTOS,
 } from "../lib/multi-photo";
 import {
@@ -224,6 +225,7 @@ interface PhotoStudioProps {
 
 const LOCAL_STYLE_OPTIONS: Array<{ id: LocalStyleMode; label: string }> = [
   { id: "", label: "Natural" },
+  { id: "candid", label: "Raw Camera" },
   { id: "identity", label: "Identity Lock" },
   { id: "portrait", label: "Portrait Pro" },
   { id: "cinematic", label: "Cinematic 35mm" },
@@ -1576,6 +1578,26 @@ export function PhotoStudio({
                     />
                   )}
 
+                  {/* Accident Guard when a generated scene exists and prompt looks like a refinement tweak */}
+                  {isMultiPhotoMode &&
+                    localResultUrl &&
+                    localComposeMode === "cast" &&
+                    looksLikeRefinementPrompt(localPrompt) && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+                        <span>
+                          Looks like you want to tweak the current result — switch to{" "}
+                          <strong>Tweak Current Result</strong> so your scene isn&apos;t replaced by the original photos.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onLocalComposeModeChange("refine")}
+                          className="shrink-0 rounded-lg bg-amber-500/25 border border-amber-400/40 px-2.5 py-1 font-semibold text-amber-100 hover:bg-amber-500/35 cursor-pointer"
+                        >
+                          Switch to Tweak Result
+                        </button>
+                      </div>
+                    )}
+
                   {/* Main Prompt Input + Generate + Retry New Seed */}
                   <div className="flex flex-col sm:flex-row gap-2">
                     <div className="relative flex-1">
@@ -1593,7 +1615,7 @@ export function PhotoStudio({
                         placeholder={
                           isMultiPhotoMode
                             ? localComposeMode === "refine" && localResultUrl
-                              ? "Refine the generated scene... e.g. 'Make the lighting warmer' or 'Add sunglasses'"
+                              ? "Tweak the current result... e.g. 'Remove both smiles, make expressions intense, fix man's face'"
                               : localCastGrouping === "same_couple"
                                 ? "Describe where the two of you should be... e.g. 'Sitting together at a cozy Parisian café at sunset'"
                                 : localCastGrouping === "same_person"
@@ -1633,14 +1655,15 @@ export function PhotoStudio({
                         )}
                       >
                         <Sparkles className="h-4 w-4" />
-                        {isMultiPhotoMode &&
-                        (localComposeMode === "cast" || !localResultUrl)
-                          ? localCastGrouping === "same_couple"
-                            ? "Generate Couple Scene"
-                            : localCastGrouping === "same_person"
-                              ? "Generate Multi-Angle"
-                              : "Combine Scene"
-                          : "Generate Edit"}
+                        {isMultiPhotoMode && localResultUrl && localComposeMode === "refine"
+                          ? "Tweak This Result"
+                          : isMultiPhotoMode
+                            ? localCastGrouping === "same_couple"
+                              ? "Generate Couple Scene"
+                              : localCastGrouping === "same_person"
+                                ? "Generate Multi-Angle"
+                                : "Combine Scene"
+                            : "Generate Edit"}
                       </button>
 
                       {localResultUrl && localLastPrompt && !isLocalGenerating && (
@@ -1967,7 +1990,10 @@ export function PhotoStudio({
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
                           <span className="text-[11px] font-medium text-white/75">
-                            Negative Prompt (what to avoid)
+                            Negative Prompt{" "}
+                            <span className="text-[10px] text-white/40 font-normal">
+                              (CFG base models only; distilled Turbo &amp; FLUX.2 Klein ignore negative prompts)
+                            </span>
                           </span>
                           <div className="flex items-center gap-1">
                             <button
@@ -2009,7 +2035,14 @@ export function PhotoStudio({
                               }
                               className="accent-indigo-500 rounded"
                             />
-                            <span>Auto-Enhance Prompt</span>
+                            <span>
+                              Auto-Enhance Prompt{" "}
+                              {isMultiPhotoMode && (
+                                <span className="text-[10px] text-white/40">
+                                  (auto-off for multi-photo)
+                                </span>
+                              )}
+                            </span>
                           </label>
                           <label
                             className="inline-flex items-center gap-1.5 cursor-pointer select-none"

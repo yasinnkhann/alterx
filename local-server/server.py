@@ -175,8 +175,9 @@ PORTRAIT_DRIVING_PRESETS: list[dict[str, str]] = [
 ]
 
 STYLE_DIRECTIVES: dict[str, str] = {
-    "identity": "Strictly preserve the subject's exact facial geometry, skin texture, eye shape, and identity.",
-    "portrait": "Shot on 85mm f/1.4 prime lens, natural studio key lighting, crisp catchlights, editorial portrait photography.",
+    "candid": "Raw unretouched candid photograph shot on a 35mm camera, authentic skin pores and natural skin texture, realistic clothing folds and anatomy, natural ambient lighting, subtle grain, no airbrushing or CGI sheen.",
+    "identity": "Strictly preserve the subject's exact facial geometry, natural skin texture, eye shape, and identity.",
+    "portrait": "Shot on 85mm f/1.4 prime lens, natural soft key lighting, crisp catchlights, editorial portrait photography.",
     "cinematic": "Anamorphic 35mm cinematic film still, subtle halation, rich natural shadows, volumetric depth, realistic color grading.",
     "storyboard": "Clean cinematic storyboard illustration frame, expressive ink lines, balanced visual storytelling composition.",
     "illustration": "High-craft digital concept art illustration, painterly brushwork, cohesive lighting and rich detail.",
@@ -1049,7 +1050,7 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                     str(output_path),
                 ]
 
-                if negative_prompt:
+                if negative_prompt and model_id != "flux2-klein-4b" and "turbo" not in cli_model:
                     cmd.extend(["--negative-prompt", negative_prompt])
 
                 if lora_path:
@@ -1071,7 +1072,7 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                     cmd.extend(["--output-resolution", str(resolution)])
                     if out_dims:
                         cmd.extend(["--width", str(out_dims[0]), "--height", str(out_dims[1])])
-                    if negative_prompt:
+                    if negative_prompt and "turbo" not in cli_model:
                         cmd.extend(["--guidance", "2.5"])
 
                     if mask_data_url and isinstance(mask_data_url, str) and "," in mask_data_url:
@@ -1082,14 +1083,16 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                     elif auto_mask and not is_multi_image:
                         cmd.extend(["--auto-mask", auto_mask])
 
-                    if strength is not None and (not is_multi_image or bool(mask_data_url)):
+                    if strength is not None:
                         try:
                             s_val = max(0.1, min(1.0, float(strength)))
                             if s_val < 0.99:
                                 cmd.extend(["--strength", f"{s_val:.2f}"])
                         except (TypeError, ValueError):
                             pass
-                    if payload.get("enhancePrompt"):
+                    # Skip Qwen3-VL prompt rewriter for multi-photo jobs: its single-image
+                    # template strips <image1>/<image2> tags and locks Pose/Background to Photo 1.
+                    if payload.get("enhancePrompt") and not is_multi_image:
                         cmd.append("--enhance-prompt")
                     if payload.get("verify") and not is_multi_image:
                         cmd.append("--verify")
