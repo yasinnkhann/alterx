@@ -303,6 +303,8 @@ export default function Home() {
           onLocalAspectRatioChange={studio.setLocalAspectRatio}
           localComposeMode={studio.localComposeMode}
           onLocalComposeModeChange={studio.setLocalComposeMode}
+          localCastGrouping={studio.localCastGrouping}
+          onLocalCastGroupingChange={studio.setLocalCastGrouping}
           localStrength={studio.localStrength}
           onLocalStrengthChange={studio.setLocalStrength}
           localAutoMask={studio.localAutoMask}

@@ -5,6 +5,7 @@ import type {
   EditHistoryItem,
   LocalAiHealth,
   LocalAspectRatio,
+  LocalCastGrouping,
   LocalComposeMode,
   LocalEditJobStatus,
   LocalModelId,
@@ -34,10 +35,11 @@ import { CURATED_STUDIO_PRESETS, isCreativeScenePrompt } from "../lib/studio-eng
 import {
   buildQuickMultiPhotoIdeas,
   defaultSubjectLabel,
+  getPresetsForGrouping,
+  groupCastSubjects,
   labelToTag,
   LOCAL_ASPECT_RATIO_OPTIONS,
   MAX_EXTRA_CAST_PHOTOS,
-  MULTI_PHOTO_PRESETS,
 } from "../lib/multi-photo";
 import {
   getMicroTuningCssFilter,
@@ -132,6 +134,8 @@ interface PhotoStudioProps {
   onLocalAspectRatioChange: (ratio: LocalAspectRatio) => void;
   localComposeMode: LocalComposeMode;
   onLocalComposeModeChange: (mode: LocalComposeMode) => void;
+  localCastGrouping: LocalCastGrouping;
+  onLocalCastGroupingChange: (grouping: LocalCastGrouping) => void;
   localStrength: number;
   onLocalStrengthChange: (strength: number) => void;
   localAutoMask: string;
@@ -279,6 +283,8 @@ export function PhotoStudio({
   onLocalAspectRatioChange,
   localComposeMode,
   onLocalComposeModeChange,
+  localCastGrouping,
+  onLocalCastGroupingChange,
   localStrength,
   onLocalStrengthChange,
   localAutoMask,
@@ -395,12 +401,22 @@ export function PhotoStudio({
   const isLocalGenerating =
     localJob?.status === "queued" || localJob?.status === "running";
   const isMultiPhotoMode = localReferenceImages.length > 0;
+  const isMultiAnglePack =
+    localCastGrouping === "same_couple" || localCastGrouping === "same_person";
   const castTags = [
     labelToTag(primarySubjectLabel || defaultSubjectLabel(1), 1),
     ...localReferenceImages.map((ref, idx) =>
       labelToTag(ref.label || defaultSubjectLabel(idx + 2), idx + 2),
     ),
   ];
+  const uniqueGroupedTags = groupCastSubjects([
+    { index: 1, label: primarySubjectLabel || defaultSubjectLabel(1) },
+    ...localReferenceImages.map((ref, idx) => ({
+      index: idx + 2,
+      label: ref.label || defaultSubjectLabel(idx + 2),
+    })),
+  ]).map((g) => g.tag);
+  const activeMultiPhotoPresets = getPresetsForGrouping(localCastGrouping);
 
   const handleInsertCastTag = (tag: string) => {
     const input = localPromptInputRef.current;
@@ -918,10 +934,24 @@ export function PhotoStudio({
                       /* Multi-Photo Scene Cast Stage (before first generation) */
                       <div className="space-y-4">
                         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                          <div className="inline-flex items-center gap-2 text-xs font-semibold text-cyan-200">
-                            <Users className="h-4 w-4 text-cyan-400" />
+                          <div
+                            className={cn(
+                              "inline-flex items-center gap-2 text-xs font-semibold",
+                              isMultiAnglePack ? "text-pink-200" : "text-cyan-200",
+                            )}
+                          >
+                            <Users
+                              className={cn(
+                                "h-4 w-4",
+                                isMultiAnglePack ? "text-pink-400" : "text-cyan-400",
+                              )}
+                            />
                             <span>
-                              Ready to Combine {1 + localReferenceImages.length} Photos
+                              {localCastGrouping === "same_couple"
+                                ? `Same Couple · ${1 + localReferenceImages.length} Reference Angles`
+                                : localCastGrouping === "same_person"
+                                  ? `Same Person · ${1 + localReferenceImages.length} Reference Angles`
+                                  : `Ready to Combine ${1 + localReferenceImages.length} Photos`}
                             </span>
                           </div>
                           <span className="text-[11px] text-white/50">
@@ -945,18 +975,38 @@ export function PhotoStudio({
                           )}
                         >
                           {/* Primary Subject Card */}
-                          <div className="relative overflow-hidden rounded-xl border border-emerald-500/35 bg-black/50">
+                          <div
+                            className={cn(
+                              "relative overflow-hidden rounded-xl border bg-black/50",
+                              isMultiAnglePack
+                                ? "border-pink-500/35"
+                                : "border-emerald-500/35",
+                            )}
+                          >
                             <img
                               src={originalPreviewUrl}
-                              alt={primarySubjectLabel || "Person A"}
+                              alt={
+                                isMultiAnglePack
+                                  ? "Reference Angle 1"
+                                  : primarySubjectLabel || "Person A"
+                              }
                               className="h-56 sm:h-72 w-full object-cover"
                             />
                             <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 pt-6 pb-2.5 flex items-center justify-between gap-2">
                               <span className="text-xs font-semibold text-white truncate">
-                                {primarySubjectLabel || "Person A"}
+                                {isMultiAnglePack
+                                  ? "Angle 1"
+                                  : primarySubjectLabel || "Person A"}
                               </span>
-                              <span className="rounded-md bg-emerald-500/25 border border-emerald-400/40 px-1.5 py-0.5 text-[10px] font-mono text-emerald-200 shrink-0">
-                                {castTags[0]}
+                              <span
+                                className={cn(
+                                  "rounded-md border px-1.5 py-0.5 text-[10px] font-mono shrink-0",
+                                  isMultiAnglePack
+                                    ? "bg-pink-500/25 border-pink-400/40 text-pink-200"
+                                    : "bg-emerald-500/25 border-emerald-400/40 text-emerald-200",
+                                )}
+                              >
+                                {isMultiAnglePack ? "#1 Ref" : castTags[0]}
                               </span>
                             </div>
                           </div>
@@ -969,19 +1019,37 @@ export function PhotoStudio({
                             return (
                               <div
                                 key={ref.id}
-                                className="relative overflow-hidden rounded-xl border border-cyan-500/35 bg-black/50"
+                                className={cn(
+                                  "relative overflow-hidden rounded-xl border bg-black/50",
+                                  isMultiAnglePack
+                                    ? "border-pink-500/30"
+                                    : "border-cyan-500/35",
+                                )}
                               >
                                 <img
                                   src={ref.dataUrl}
-                                  alt={label}
+                                  alt={
+                                    isMultiAnglePack
+                                      ? `Reference Angle ${idx + 2}`
+                                      : label
+                                  }
                                   className="h-56 sm:h-72 w-full object-cover"
                                 />
                                 <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 pt-6 pb-2.5 flex items-center justify-between gap-2">
                                   <span className="text-xs font-semibold text-white truncate">
-                                    {label}
+                                    {isMultiAnglePack
+                                      ? `Angle ${idx + 2}`
+                                      : label}
                                   </span>
-                                  <span className="rounded-md bg-cyan-500/25 border border-cyan-400/40 px-1.5 py-0.5 text-[10px] font-mono text-cyan-200 shrink-0">
-                                    {tag}
+                                  <span
+                                    className={cn(
+                                      "rounded-md border px-1.5 py-0.5 text-[10px] font-mono shrink-0",
+                                      isMultiAnglePack
+                                        ? "bg-pink-500/25 border-pink-400/40 text-pink-200"
+                                        : "bg-cyan-500/25 border-cyan-400/40 text-cyan-200",
+                                    )}
+                                  >
+                                    {isMultiAnglePack ? `#${idx + 2} Ref` : tag}
                                   </span>
                                 </div>
                               </div>
@@ -990,15 +1058,51 @@ export function PhotoStudio({
                         </div>
 
                         <p className="text-center text-xs text-white/55">
-                          ✨ Tell AI what{" "}
-                          <span className="font-mono text-emerald-300">
-                            {castTags[0]}
-                          </span>{" "}
-                          and{" "}
-                          <span className="font-mono text-cyan-300">
-                            {castTags[1]}
-                          </span>{" "}
-                          should do together below — or click a 1-click Duo Scene preset on the right.
+                          {localCastGrouping === "same_couple" ? (
+                            <>
+                              ✨ All{" "}
+                              <strong className="text-pink-200">
+                                {1 + localReferenceImages.length} angles
+                              </strong>{" "}
+                              will lock both of your faces &amp; proportions — describe any scene for the two of you below or click a Couple Scene preset on the right.
+                            </>
+                          ) : localCastGrouping === "same_person" ? (
+                            <>
+                              ✨ All{" "}
+                              <strong className="text-pink-200">
+                                {1 + localReferenceImages.length} angles
+                              </strong>{" "}
+                              will lock your likeness — describe any scene below or click a Multi-Angle preset on the right.
+                            </>
+                          ) : (
+                            <>
+                              ✨ Tell AI what{" "}
+                              <span className="font-mono text-emerald-300">
+                                {uniqueGroupedTags[0] || castTags[0]}
+                              </span>
+                              {uniqueGroupedTags[1] ? (
+                                <>
+                                  {" "}
+                                  and{" "}
+                                  <span className="font-mono text-cyan-300">
+                                    {uniqueGroupedTags[1]}
+                                  </span>{" "}
+                                  should do together
+                                </>
+                              ) : (
+                                " should do"
+                              )}{" "}
+                              below — or switch to{" "}
+                              <button
+                                type="button"
+                                onClick={() => onLocalCastGroupingChange("same_couple")}
+                                className="text-pink-300 underline decoration-pink-400/50 hover:text-pink-200 cursor-pointer"
+                              >
+                                Same Couple
+                              </button>{" "}
+                              if these are all photos of the same 2 people.
+                            </>
+                          )}
                         </p>
                       </div>
                     ) : (
@@ -1079,7 +1183,7 @@ export function PhotoStudio({
                                   className="h-44 w-full object-cover"
                                 />
                                 <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-mono text-emerald-200">
-                                  {castTags[0]}
+                                  {isMultiAnglePack ? "Angle 1" : castTags[0]}
                                 </span>
                               </div>
                               {localReferenceImages.map((ref, idx) => (
@@ -1093,7 +1197,9 @@ export function PhotoStudio({
                                     className="h-44 w-full object-cover"
                                   />
                                   <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-mono text-cyan-200">
-                                    {castTags[idx + 1]}
+                                    {isMultiAnglePack
+                                      ? `Angle ${idx + 2}`
+                                      : castTags[idx + 1]}
                                   </span>
                                 </div>
                               ))}
@@ -1463,6 +1569,8 @@ export function PhotoStudio({
                       onTriggerFilePicker={() => refFileInputRef.current?.click()}
                       composeMode={localComposeMode}
                       onComposeModeChange={onLocalComposeModeChange}
+                      castGrouping={localCastGrouping}
+                      onCastGroupingChange={onLocalCastGroupingChange}
                       hasGeneratedResult={Boolean(localResultUrl)}
                       disabled={isLocalGenerating}
                     />
@@ -1486,7 +1594,11 @@ export function PhotoStudio({
                           isMultiPhotoMode
                             ? localComposeMode === "refine" && localResultUrl
                               ? "Refine the generated scene... e.g. 'Make the lighting warmer' or 'Add sunglasses'"
-                              : `Describe what ${castTags[0]} and ${castTags[1]} should do together... e.g. '${castTags[0]} and ${castTags[1]} laughing at a sunny coffee shop'`
+                              : localCastGrouping === "same_couple"
+                                ? "Describe where the two of you should be... e.g. 'Sitting together at a cozy Parisian café at sunset'"
+                                : localCastGrouping === "same_person"
+                                  ? "Describe any scene or outfit... e.g. 'Editorial portrait in a sunlit loft wearing a charcoal coat'"
+                                  : `Describe what ${uniqueGroupedTags[0] || castTags[0]} and ${uniqueGroupedTags[1] || castTags[1]} should do together...`
                             : localResultUrl && chainLocalEdits
                               ? "Describe a follow-up edit... e.g. 'Change the lightsaber to purple' or 'Place me on Tatooine'"
                               : "Describe any edit... e.g. 'Change my jacket to black leather, put me in Paris at golden hour'"
@@ -1513,7 +1625,9 @@ export function PhotoStudio({
                           localPrompt.trim() && !isLocalGenerating
                             ? isMultiPhotoMode &&
                               (localComposeMode === "cast" || !localResultUrl)
-                              ? "bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 shadow-cyan-600/25"
+                              ? isMultiAnglePack
+                                ? "bg-gradient-to-r from-pink-600 to-indigo-600 hover:from-pink-500 hover:to-indigo-500 shadow-pink-600/25"
+                                : "bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 shadow-cyan-600/25"
                               : "bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/25"
                             : "bg-white/10 text-white/40 cursor-not-allowed",
                         )}
@@ -1521,7 +1635,11 @@ export function PhotoStudio({
                         <Sparkles className="h-4 w-4" />
                         {isMultiPhotoMode &&
                         (localComposeMode === "cast" || !localResultUrl)
-                          ? "Combine Scene"
+                          ? localCastGrouping === "same_couple"
+                            ? "Generate Couple Scene"
+                            : localCastGrouping === "same_person"
+                              ? "Generate Multi-Angle"
+                              : "Combine Scene"
                           : "Generate Edit"}
                       </button>
 
@@ -1546,7 +1664,10 @@ export function PhotoStudio({
                         Try:
                       </span>
                       {(isMultiPhotoMode
-                        ? buildQuickMultiPhotoIdeas(castTags)
+                        ? buildQuickMultiPhotoIdeas(
+                            uniqueGroupedTags,
+                            localCastGrouping,
+                          )
                         : activeSamplePrompts.length > 0
                           ? activeSamplePrompts
                           : LOCAL_PROMPT_IDEAS.slice(0, 4)
@@ -2615,24 +2736,56 @@ export function PhotoStudio({
 
               {/* Dedicated Multi-Photo Scene Presets (when 2+ photos are loaded) */}
               {engine === "local" && isMultiPhotoMode && (
-                <div className="glass-card border border-cyan-500/30 bg-cyan-500/[0.04] p-4 space-y-3">
+                <div
+                  className={cn(
+                    "glass-card border p-4 space-y-3",
+                    isMultiAnglePack
+                      ? "border-pink-500/30 bg-pink-500/[0.04]"
+                      : "border-cyan-500/30 bg-cyan-500/[0.04]",
+                  )}
+                >
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-cyan-200 flex items-center gap-1.5">
-                      <Users className="h-3.5 w-3.5 text-cyan-400" />
-                      1-Click Duo &amp; Multi-Photo Scenes
+                    <h3
+                      className={cn(
+                        "text-xs font-semibold uppercase tracking-wider flex items-center gap-1.5",
+                        isMultiAnglePack ? "text-pink-200" : "text-cyan-200",
+                      )}
+                    >
+                      <Users
+                        className={cn(
+                          "h-3.5 w-3.5",
+                          isMultiAnglePack ? "text-pink-400" : "text-cyan-400",
+                        )}
+                      />
+                      {localCastGrouping === "same_couple"
+                        ? "1-Click Couple Scenes"
+                        : localCastGrouping === "same_person"
+                          ? "1-Click Multi-Angle Scenes"
+                          : "1-Click Duo & Multi-Photo Scenes"}
                     </h3>
-                    <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200">
-                      {1 + localReferenceImages.length} photos
+                    <span
+                      className={cn(
+                        "rounded px-1.5 py-0.5 text-[9px] font-semibold",
+                        isMultiAnglePack
+                          ? "bg-pink-500/20 text-pink-200"
+                          : "bg-cyan-500/20 text-cyan-200",
+                      )}
+                    >
+                      {1 + localReferenceImages.length}{" "}
+                      {isMultiAnglePack ? "angles" : "photos"}
                     </span>
                   </div>
                   <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
-                    {MULTI_PHOTO_PRESETS.map((preset) => (
+                    {activeMultiPhotoPresets.map((preset) => (
                       <button
                         key={preset.id}
                         type="button"
                         disabled={isLocalGenerating || !localConnected}
                         onClick={() => {
-                          const builtPrompt = preset.buildPrompt(castTags);
+                          const builtPrompt = preset.buildPrompt(
+                            uniqueGroupedTags,
+                            localCastGrouping,
+                          );
                           setLocalPrompt(builtPrompt);
                           onRunLocalPrompt(builtPrompt, {
                             overrideAspectRatio: preset.recommendedAspect,

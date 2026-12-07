@@ -6,6 +6,7 @@ import type {
   EditHistoryItem,
   LocalAiHealth,
   LocalAspectRatio,
+  LocalCastGrouping,
   LocalComposeMode,
   LocalEditJobStatus,
   LocalGalleryItem,
@@ -93,6 +94,8 @@ export function useStudio() {
     useState<LocalAspectRatio>("auto");
   const [localComposeMode, setLocalComposeMode] =
     useState<LocalComposeMode>("cast");
+  const [localCastGrouping, setLocalCastGrouping] =
+    useState<LocalCastGrouping>("separate");
   const [localStrength, setLocalStrength] = useState<number>(1.0);
   const [localAutoMask, setLocalAutoMask] = useState<string>("");
   const [localMaskDataUrl, setLocalMaskDataUrl] = useState<string | null>(null);
@@ -258,6 +261,7 @@ export function useStudio() {
     setPrimarySubjectLabel("Person A");
     setLocalAspectRatio("auto");
     setLocalComposeMode("cast");
+    setLocalCastGrouping("separate");
     setLocalLastUsedCast(false);
     setLocalLastSeed(null);
     setLocalLastOperation("edit");
@@ -764,6 +768,7 @@ export function useStudio() {
                 })),
               ],
               localModel,
+              localCastGrouping,
             )
           : opts.prompt;
 
@@ -1222,6 +1227,8 @@ export function useStudio() {
     setLocalAspectRatio,
     localComposeMode,
     setLocalComposeMode,
+    localCastGrouping,
+    setLocalCastGrouping,
     localStrength,
     setLocalStrength,
     localAutoMask,

@@ -1014,7 +1014,7 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                     effective_prompt = f"{prompt}. {STYLE_DIRECTIVES[style_mode]}"
 
                 image_paths_args: list[str] = [str(input_path)]
-                for idx, ref_src in enumerate(ref_images[:4]):
+                for idx, ref_src in enumerate(ref_images[:5]):
                     if isinstance(ref_src, str) and ref_src.strip():
                         ref_path = TMP_DIR / f"{job_id}_ref_{idx}.png"
                         decode_image_source(ref_src.strip(), ref_path)
@@ -1134,7 +1134,7 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                     "loraPath": lora_path,
                     "autoMask": auto_mask,
                     "hadBrushMask": bool(mask_data_url),
-                    "referenceCount": len(ref_images[:4]),
+                    "referenceCount": len(ref_images[:5]),
                     "elapsed": elapsed,
                 },
             )

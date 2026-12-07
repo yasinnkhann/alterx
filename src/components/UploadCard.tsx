@@ -84,7 +84,7 @@ export default function UploadCard({
     if (acceptedFiles.length >= 2 && onMultiLocalUpload) {
       onUploadStart();
       Promise.all(
-        acceptedFiles.slice(0, 5).map(async (f) => ({
+        acceptedFiles.slice(0, 6).map(async (f) => ({
           name: f.name,
           dataUrl: await fileToDataUrl(f),
         })),
@@ -111,7 +111,7 @@ export default function UploadCard({
   const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
     onDrop,
     accept: ACCEPT,
-    maxFiles: 5,
+    maxFiles: 6,
     multiple: true,
     disabled: uploadStatus === "uploading",
   });

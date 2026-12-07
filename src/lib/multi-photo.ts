@@ -1,11 +1,21 @@
-import type { LocalAspectRatio, LocalModelId } from "../types";
+import type {
+  LocalAspectRatio,
+  LocalCastGrouping,
+  LocalModelId,
+} from "../types";
 
-export const MAX_EXTRA_CAST_PHOTOS = 4; // Up to 5 total photos (1 main + 4 extra)
+export const MAX_EXTRA_CAST_PHOTOS = 5; // Up to 6 total photos (1 main + 5 extra)
 
 export interface CastSubjectDescriptor {
   /** 1-based image index matching mflux --image-paths order */
   index: number;
   label: string;
+}
+
+export interface GroupedCastSubject {
+  tag: string;
+  label: string;
+  indices: number[];
 }
 
 export interface MultiPhotoPreset {
@@ -14,7 +24,9 @@ export interface MultiPhotoPreset {
   description: string;
   badge: string;
   recommendedAspect: LocalAspectRatio;
-  buildPrompt: (tags: string[]) => string;
+  /** Which cast groupings this preset makes sense for */
+  modes?: LocalCastGrouping[];
+  buildPrompt: (tags: string[], grouping: LocalCastGrouping) => string;
 }
 
 export const LOCAL_ASPECT_RATIO_OPTIONS: Array<{
@@ -50,6 +62,29 @@ export function labelToTag(label: string, fallbackIndex: number): string {
   return `@${cleaned || `Photo${fallbackIndex}`}`;
 }
 
+/** Group cast photos that share the same label/tag (e.g. 2 photos labeled "Yasin" + 2 labeled "Maya"). */
+export function groupCastSubjects(
+  subjects: CastSubjectDescriptor[],
+): GroupedCastSubject[] {
+  const map = new Map<string, GroupedCastSubject>();
+  for (const subj of subjects) {
+    const cleanLabel = subj.label.trim() || defaultSubjectLabel(subj.index);
+    const tag = labelToTag(cleanLabel, subj.index);
+    const key = tag.toLowerCase();
+    const existing = map.get(key);
+    if (existing) {
+      existing.indices.push(subj.index);
+    } else {
+      map.set(key, {
+        tag,
+        label: cleanLabel,
+        indices: [subj.index],
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -58,7 +93,7 @@ function imageToken(index: number, model: LocalModelId): string {
   return model === "qwen-2.1-turbo" ? `<image${index}>` : `image ${index}`;
 }
 
-function formatSubjectList(indices: number[], model: LocalModelId): string {
+function formatTokenList(indices: number[], model: LocalModelId): string {
   const tokens = indices.map((i) => imageToken(i, model));
   if (tokens.length === 0) return "";
   if (tokens.length === 1) return tokens[0];
@@ -66,46 +101,104 @@ function formatSubjectList(indices: number[], model: LocalModelId): string {
   return `${tokens.slice(0, -1).join(", ")}, and ${tokens[tokens.length - 1]}`;
 }
 
+function formatGroupRef(
+  indices: number[],
+  model: LocalModelId,
+  afterPreposition: boolean,
+): string {
+  const list = formatTokenList(indices, model);
+  if (afterPreposition) return list;
+  if (indices.length === 1) return `the subject from ${list}`;
+  return `the same person shown across ${list}`;
+}
+
 /**
- * Compile a user's multi-photo prompt containing @Tags (like "@PersonA and @PersonB laughing at a cafe")
- * or plain language ("make both of them hike in the Alps") into optimal model-native tokens
+ * Compile a user's multi-photo prompt into optimal model-native tokens
  * (<image1>, <image2> for Qwen 2.1 Turbo; image 1, image 2 for FLUX.2 Klein 4B).
+ *
+ * Supports 3 modes:
+ * - "same_couple": all photos are multiple angles/lighting shots of the EXACT SAME 2 people
+ * - "same_person": all photos are multiple angles/lighting shots of the EXACT SAME 1 person
+ * - "separate": distinct subjects, with automatic grouping when multiple photos share the same label
  */
 export function compileMultiPhotoPrompt(
   rawPrompt: string,
   subjects: CastSubjectDescriptor[],
   model: LocalModelId,
+  grouping: LocalCastGrouping = "separate",
 ): string {
   const trimmed = rawPrompt.trim();
   if (!trimmed || subjects.length <= 1) {
     return trimmed;
   }
 
+  const allIndices = subjects.map((s) => s.index);
+  const allTokensStr = formatTokenList(allIndices, model);
+  const hasIdentityHint =
+    /preserve.*(face|identit)|keep.*(face|identit)/i.test(trimmed);
+
+  // MODE 1: All photos are reference angles of the EXACT SAME COUPLE (2 people)
+  if (grouping === "same_couple") {
+    const body = trimmed.replace(/@(?:couple|us|both)\b/gi, "the couple");
+    const header = `All ${subjects.length} reference photos (${allTokensStr}) show the EXACT SAME couple (the same two people from different angles, lighting, and distances). Generate a single cohesive, photorealistic photograph featuring ONLY these 2 people together (do not add extra people): ${body}`;
+    if (hasIdentityHint) return header;
+    return `${header}. Strictly preserve both people's exact facial features, eyes, smiles, hair, skin tones, and relative height across ${allTokensStr}, with unified natural lighting and realistic shadows.`;
+  }
+
+  // MODE 2: All photos are reference angles of the EXACT SAME SINGLE PERSON
+  if (grouping === "same_person") {
+    const body = trimmed.replace(/@(?:me|person|subject)\b/gi, "the person");
+    const header = `All ${subjects.length} reference photos (${allTokensStr}) show the EXACT SAME single person from different angles and lighting. Generate a single cohesive, photorealistic photograph featuring ONLY this one person: ${body}`;
+    if (hasIdentityHint) return header;
+    return `${header}. Strictly preserve this person's exact facial features, eyes, hair, skin tone, and build across ${allTokensStr}, with natural lighting and realistic shadows.`;
+  }
+
+  // MODE 3: Separate subjects (with automatic Smart Label Grouping for matching labels!)
+  const groups = groupCastSubjects(subjects);
   let compiled = trimmed;
   const referencedIndices = new Set<number>();
 
   // Replace longest tags/labels first so e.g. "@PersonA2" matches before "@PersonA"
-  const sortedSubjects = [...subjects].sort((a, b) => {
-    const aLen = Math.max(a.label.length, labelToTag(a.label, a.index).length);
-    const bLen = Math.max(b.label.length, labelToTag(b.label, b.index).length);
+  const sortedGroups = [...groups].sort((a, b) => {
+    const aLen = Math.max(a.label.length, a.tag.length);
+    const bLen = Math.max(b.label.length, b.tag.length);
     return bLen - aLen;
   });
 
   const prepositionBefore = /\b(?:from|in|of|inside|into|onto)\s+$/i;
 
-  for (const subj of sortedSubjects) {
-    const tag = labelToTag(subj.label, subj.index);
-    const tok = imageToken(subj.index, model);
-
-    // 1. Replace @Handle occurrences (e.g. @PersonA, @Alex)
-    const tagRe = new RegExp(`${escapeRegExp(tag)}(?![a-zA-Z0-9_])`, "gi");
+  for (const grp of sortedGroups) {
+    // 1. Replace @Handle occurrences (e.g. @PersonA, @Yasin)
+    const tagRe = new RegExp(`${escapeRegExp(grp.tag)}(?![a-zA-Z0-9_])`, "gi");
     compiled = compiled.replace(tagRe, (_match, offset: number, full: string) => {
-      referencedIndices.add(subj.index);
+      grp.indices.forEach((i) => referencedIndices.add(i));
       const prefix = full.slice(Math.max(0, offset - 16), offset);
-      return prepositionBefore.test(prefix) ? tok : `the subject from ${tok}`;
+      return formatGroupRef(grp.indices, model, prepositionBefore.test(prefix));
     });
 
-    // 2. Replace explicit "@PhotoN" / "@ImageN" aliases if user typed them directly
+    // 2. Replace exact label name (e.g. "Person A", "Yasin") when >= 3 chars
+    if (grp.label.length >= 3) {
+      const labelRe = new RegExp(
+        `(?<![@a-zA-Z0-9_])${escapeRegExp(grp.label)}(?![a-zA-Z0-9_])`,
+        "gi",
+      );
+      compiled = compiled.replace(
+        labelRe,
+        (_match, offset: number, full: string) => {
+          grp.indices.forEach((i) => referencedIndices.add(i));
+          const prefix = full.slice(Math.max(0, offset - 16), offset);
+          return formatGroupRef(
+            grp.indices,
+            model,
+            prepositionBefore.test(prefix),
+          );
+        },
+      );
+    }
+  }
+
+  // 3. Also handle explicit @PhotoN / @ImageN / plain "image 2" references
+  for (const subj of subjects) {
     const genericTagRe = new RegExp(
       `@(?:photo|image|person)\\s*${subj.index}(?![a-zA-Z0-9_])`,
       "gi",
@@ -115,30 +208,10 @@ export function compileMultiPhotoPrompt(
       (_match, offset: number, full: string) => {
         referencedIndices.add(subj.index);
         const prefix = full.slice(Math.max(0, offset - 16), offset);
-        return prepositionBefore.test(prefix) ? tok : `the subject from ${tok}`;
+        return formatGroupRef([subj.index], model, prepositionBefore.test(prefix));
       },
     );
 
-    // 3. Replace exact label name (e.g. "Person A", "Person B") when >= 3 chars
-    const cleanLabel = subj.label.trim();
-    if (cleanLabel.length >= 3) {
-      const labelRe = new RegExp(
-        `(?<![@a-zA-Z0-9_])${escapeRegExp(cleanLabel)}(?![a-zA-Z0-9_])`,
-        "gi",
-      );
-      compiled = compiled.replace(
-        labelRe,
-        (_match, offset: number, full: string) => {
-          referencedIndices.add(subj.index);
-          const prefix = full.slice(Math.max(0, offset - 16), offset);
-          return prepositionBefore.test(prefix) ? tok : `the subject from ${tok}`;
-        },
-      );
-    }
-  }
-
-  // 4. Normalize plain "image 1" / "photo 2" syntax to <imageN> for Qwen 2.1 Turbo
-  for (const subj of subjects) {
     const plainRe = new RegExp(
       `\\b(?:image|photo|picture)\\s*${subj.index}\\b`,
       "gi",
@@ -154,24 +227,38 @@ export function compileMultiPhotoPrompt(
     }
   }
 
-  const allIndices = subjects.map((s) => s.index);
   const referencesExtraPhoto = allIndices
     .slice(1)
     .some((idx) => referencedIndices.has(idx));
 
-  // If the user wrote a natural prompt without tagging individual images
-  // (e.g., "Make them both laugh together at a sunny beach"), bind all input images explicitly.
+  // Build concise multi-angle grouping clause whenever multiple photos share one label
+  const multiAngleGroups = groups.filter((g) => g.indices.length > 1);
+  const groupingExplanation =
+    multiAngleGroups.length > 0
+      ? ` (${multiAngleGroups
+          .map(
+            (g) =>
+              `${formatTokenList(g.indices, model)} are multiple reference angles of the exact same person`,
+          )
+          .join("; ")})`
+      : "";
+
   if (!referencesExtraPhoto) {
-    const listStr = formatSubjectList(allIndices, model);
-    compiled = `Create a single cohesive, photorealistic photograph combining the subjects from ${listStr} together in the same scene: ${compiled}`;
+    if (groups.length === 1) {
+      // Every photo had the exact same label! Treat as same single subject automatically.
+      compiled = `All ${subjects.length} reference photos (${allTokensStr}) show the exact same subject from different angles: ${compiled}`;
+    } else {
+      const groupDescriptions = groups
+        .map((g) => formatGroupRef(g.indices, model, false))
+        .join(" and ");
+      compiled = `Create a single cohesive, photorealistic photograph featuring ONLY these ${groups.length} subjects together — ${groupDescriptions}${groupingExplanation}: ${compiled}`;
+    }
+  } else if (groupingExplanation) {
+    compiled = `${compiled}.${groupingExplanation}`;
   }
 
-  // Ensure crisp identity preservation & unified lighting across all combined photos
-  const hasIdentityHint =
-    /preserve.*(face|identit)|keep.*(face|identit)/i.test(compiled);
-  if (!hasIdentityHint) {
-    const listStr = formatSubjectList(allIndices, model);
-    compiled = `${compiled}. Strictly preserve the exact facial features, hair, and identity of the subjects from ${listStr}, with unified natural lighting, realistic scale, and cohesive shadows.`;
+  if (!/preserve.*(face|identit)|keep.*(face|identit)/i.test(compiled)) {
+    compiled = `${compiled}. Strictly preserve the exact facial features, hair, and identity of each subject from ${allTokensStr}, with unified natural lighting, realistic scale, and cohesive shadows.`;
   }
 
   return compiled;
@@ -181,11 +268,14 @@ export const MULTI_PHOTO_PRESETS: MultiPhotoPreset[] = [
   {
     id: "duo-cafe",
     name: "Coffee Shop Hangout",
-    description: "Both subjects laughing together over lattes at a sunlit café",
+    description: "Laughing together over lattes at a sunlit outdoor café",
     badge: "Duo Scene",
     recommendedAspect: "4:3",
-    buildPrompt: ([a, b]) =>
-      `${a} and ${b} sitting together at a cozy sunlit outdoor café table, smiling and talking warmly over iced lattes, candid 35mm photography with soft golden afternoon bokeh`,
+    modes: ["separate", "same_couple"],
+    buildPrompt: ([a, b], grouping) =>
+      grouping === "same_couple"
+        ? "Sitting together at a cozy sunlit outdoor café table, smiling and laughing warmly over iced lattes, candid 35mm photography with soft golden afternoon bokeh"
+        : `${a} and ${b} sitting together at a cozy sunlit outdoor café table, smiling and talking warmly over iced lattes, candid 35mm photography with soft golden afternoon bokeh`,
   },
   {
     id: "duo-street-walk",
@@ -193,8 +283,11 @@ export const MULTI_PHOTO_PRESETS: MultiPhotoPreset[] = [
     description: "Walking side-by-side down a warm golden-hour street",
     badge: "Duo Scene",
     recommendedAspect: "4:3",
-    buildPrompt: ([a, b]) =>
-      `${a} and ${b} walking side-by-side down a charming European cobblestone street at golden hour, smiling naturally toward the camera, Leica 50mm candid street photography`,
+    modes: ["separate", "same_couple"],
+    buildPrompt: ([a, b], grouping) =>
+      grouping === "same_couple"
+        ? "Walking hand-in-hand down a charming European cobblestone street at golden hour, smiling naturally toward the camera, Leica 50mm candid street photography"
+        : `${a} and ${b} walking side-by-side down a charming European cobblestone street at golden hour, smiling naturally toward the camera, Leica 50mm candid street photography`,
   },
   {
     id: "duo-studio",
@@ -202,8 +295,11 @@ export const MULTI_PHOTO_PRESETS: MultiPhotoPreset[] = [
     description: "Clean magazine-grade studio portrait with both people",
     badge: "Studio",
     recommendedAspect: "4:3",
-    buildPrompt: ([a, b]) =>
-      `Editorial magazine duo portrait of ${a} and ${b} standing close together against a clean neutral charcoal studio backdrop, soft sculpted studio key lighting, sharp focus on both faces`,
+    modes: ["separate", "same_couple"],
+    buildPrompt: ([a, b], grouping) =>
+      grouping === "same_couple"
+        ? "Editorial magazine couple portrait standing close together against a clean neutral charcoal studio backdrop, soft sculpted studio key lighting, sharp focus on both faces"
+        : `Editorial magazine duo portrait of ${a} and ${b} standing close together against a clean neutral charcoal studio backdrop, soft sculpted studio key lighting, sharp focus on both faces`,
   },
   {
     id: "duo-beach-sunset",
@@ -211,8 +307,11 @@ export const MULTI_PHOTO_PRESETS: MultiPhotoPreset[] = [
     description: "Relaxed golden-hour ocean photo with warm coastal light",
     badge: "Travel",
     recommendedAspect: "16:9",
-    buildPrompt: ([a, b]) =>
-      `${a} and ${b} standing together on a scenic ocean beach at sunset, relaxed natural smiles, warm golden horizon glow, gentle ocean waves behind them, shot on 35mm film`,
+    modes: ["separate", "same_couple"],
+    buildPrompt: ([a, b], grouping) =>
+      grouping === "same_couple"
+        ? "Standing together on a scenic ocean beach at sunset, relaxed natural smiles, warm golden horizon glow, gentle ocean waves behind them, shot on 35mm film"
+        : `${a} and ${b} standing together on a scenic ocean beach at sunset, relaxed natural smiles, warm golden horizon glow, gentle ocean waves behind them, shot on 35mm film`,
   },
   {
     id: "duo-tokyo-night",
@@ -220,17 +319,65 @@ export const MULTI_PHOTO_PRESETS: MultiPhotoPreset[] = [
     description: "Cinematic rain-slicked neon night street together",
     badge: "Cinematic",
     recommendedAspect: "16:9",
-    buildPrompt: ([a, b]) =>
-      `${a} and ${b} standing together in a cinematic rain-slicked Tokyo alleyway at night, glowing neon signs reflecting on wet pavement, warm skin lighting, shallow depth of field`,
+    modes: ["separate", "same_couple"],
+    buildPrompt: ([a, b], grouping) =>
+      grouping === "same_couple"
+        ? "Standing close together in a cinematic rain-slicked Tokyo alleyway at night, glowing neon signs reflecting on wet pavement, warm skin lighting, shallow depth of field"
+        : `${a} and ${b} standing together in a cinematic rain-slicked Tokyo alleyway at night, glowing neon signs reflecting on wet pavement, warm skin lighting, shallow depth of field`,
   },
   {
     id: "duo-paris-selfie",
     name: "Paris Travel Selfie",
-    description: "Candid vacation selfie together overlooking the Eiffel Tower",
+    description: "Candid vacation selfie overlooking the Eiffel Tower",
     badge: "Travel",
     recommendedAspect: "4:3",
-    buildPrompt: ([a, b]) =>
-      `Candid handheld travel selfie of ${a} and ${b} smiling happily side-by-side on a sunny Parisian terrace with the Eiffel Tower visible in the softly blurred background`,
+    modes: ["separate", "same_couple"],
+    buildPrompt: ([a, b], grouping) =>
+      grouping === "same_couple"
+        ? "Candid handheld travel selfie smiling happily side-by-side on a sunny Parisian terrace with the Eiffel Tower visible in the softly blurred background"
+        : `Candid handheld travel selfie of ${a} and ${b} smiling happily side-by-side on a sunny Parisian terrace with the Eiffel Tower visible in the softly blurred background`,
+  },
+  {
+    id: "duo-dinner-date",
+    name: "Candlelit Rooftop Dinner",
+    description: "Warm romantic dinner overlooking city skyline lights at dusk",
+    badge: "Couple",
+    recommendedAspect: "4:3",
+    modes: ["same_couple", "separate"],
+    buildPrompt: ([a, b], grouping) =>
+      grouping === "same_couple"
+        ? "Dressed in chic evening attire at a candlelit rooftop restaurant overlooking twinkling city skyline lights at twilight, warm intimate glow, natural joyful smiles, 50mm f/1.4"
+        : `${a} and ${b} dressed in chic evening attire at a candlelit rooftop restaurant overlooking city skyline lights at twilight, warm candle glow, natural joyful smiles, 50mm f/1.4`,
+  },
+  {
+    id: "solo-executive",
+    name: "Executive Editorial Portrait",
+    description: "Ultra-accurate multi-angle studio headshot in modern office",
+    badge: "Multi-Angle",
+    recommendedAspect: "3:4",
+    modes: ["same_person"],
+    buildPrompt: () =>
+      "Confident editorial portrait in a sunlit modern architectural office wearing a tailored charcoal blazer, natural studio key light, crisp 85mm f/1.4 shallow depth of field",
+  },
+  {
+    id: "solo-travel-italy",
+    name: "Amalfi Coast Golden Hour",
+    description: "Candid Mediterranean coastal travel portrait at sunset",
+    badge: "Travel",
+    recommendedAspect: "4:3",
+    modes: ["same_person"],
+    buildPrompt: () =>
+      "Relaxed candid travel portrait leaning against a sunlit stone terrace overlooking the Amalfi Coast at golden hour, warm coastal breeze, crisp Leica 35mm photography",
+  },
+  {
+    id: "solo-tokyo-street",
+    name: "Tokyo Night Film Still",
+    description: "Atmospheric 35mm cinematic portrait in neon-lit Tokyo",
+    badge: "Cinematic",
+    recommendedAspect: "16:9",
+    modes: ["same_person"],
+    buildPrompt: () =>
+      "Cinematic 35mm film portrait standing in a rain-slicked Tokyo street at night, glowing warm and cyan neon reflections, shallow depth of field, natural film grain",
   },
   {
     id: "duo-outfit-transfer",
@@ -238,6 +385,7 @@ export const MULTI_PHOTO_PRESETS: MultiPhotoPreset[] = [
     description: "Dress Subject 1 in the exact outfit/clothing shown in Photo 2",
     badge: "Wardrobe",
     recommendedAspect: "3:4",
+    modes: ["separate"],
     buildPrompt: ([a, b]) =>
       `${a} wearing the exact outfit and jacket from ${b}, natural studio lighting, realistic fabric drape and fit while keeping the face and hair of ${a} completely unchanged`,
   },
@@ -247,13 +395,48 @@ export const MULTI_PHOTO_PRESETS: MultiPhotoPreset[] = [
     description: "Seamlessly place Subject 1 into the setting/location of Photo 2",
     badge: "Composite",
     recommendedAspect: "4:3",
+    modes: ["separate"],
     buildPrompt: ([a, b]) =>
       `Place ${a} naturally inside the exact environment and background of ${b}, matching the lighting direction, shadows, color temperature, and depth of field seamlessly`,
   },
 ];
 
-export function buildQuickMultiPhotoIdeas(tags: string[]): string[] {
-  const [a = "@PersonA", b = "@PersonB", c] = tags;
+export function getPresetsForGrouping(
+  grouping: LocalCastGrouping,
+): MultiPhotoPreset[] {
+  return MULTI_PHOTO_PRESETS.filter(
+    (p) => !p.modes || p.modes.includes(grouping),
+  );
+}
+
+export function buildQuickMultiPhotoIdeas(
+  tags: string[],
+  grouping: LocalCastGrouping = "separate",
+): string[] {
+  if (grouping === "same_couple") {
+    return [
+      "Sitting together at a sunlit Parisian café laughing over lattes",
+      "Walking together along a scenic golden-hour beach at sunset",
+      "Candlelit rooftop dinner overlooking twinkling city lights at night",
+      "Cozy winter cabin vacation photo in matching knit sweaters",
+    ];
+  }
+  if (grouping === "same_person") {
+    return [
+      "Editorial portrait in a sunlit modern loft wearing a tailored wool coat",
+      "Candid golden-hour travel photo overlooking the Amalfi Coast",
+      "Cinematic 35mm street portrait in Tokyo at night with neon reflections",
+    ];
+  }
+  const uniqueTags = Array.from(new Set(tags));
+  const [a = "@PersonA", b = "@PersonB", c] = uniqueTags;
+  if (uniqueTags.length === 1) {
+    return [
+      `${a} in a sunlit Parisian café enjoying espresso at golden hour`,
+      `Editorial studio portrait of ${a} with crisp rim lighting`,
+      `Candid 35mm travel photo of ${a} on a scenic mountain overlook`,
+    ];
+  }
   if (c) {
     return [
       `${a}, ${b}, and ${c} hanging out together at a sunlit outdoor café laughing`,

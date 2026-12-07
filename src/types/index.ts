@@ -42,6 +42,8 @@ export type LocalAspectRatio = "auto" | "4:3" | "16:9" | "1:1" | "3:4" | "9:16";
 
 export type LocalComposeMode = "cast" | "refine";
 
+export type LocalCastGrouping = "separate" | "same_couple" | "same_person";
+
 export type ExportFormat = "jpg" | "png" | "webp";
 
 export type AspectRatio = "original" | "4:5" | "1:1" | "16:9" | "9:16" | "3:2";
