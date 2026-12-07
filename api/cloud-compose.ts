@@ -349,8 +349,7 @@ export async function POST(request: Request): Promise<Response> {
         ],
         response_format: {
           type: "image",
-          // Use JPEG for 2K outputs to stay well below Vercel's 4.5 MB response cap
-          mime_type: imageSize === "2K" ? "image/jpeg" : "image/png",
+          mime_type: "image/jpeg",
           ...(aspectRatio !== "auto" ? { aspect_ratio: aspectRatio } : {}),
           image_size: imageSize,
         },
@@ -375,7 +374,7 @@ export async function POST(request: Request): Promise<Response> {
         );
       }
 
-      const outMime = normalizeMimeType(outImg.mime_type || "image/png");
+      const outMime = normalizeMimeType(outImg.mime_type || "image/jpeg");
       const elapsedMs = Math.round(performance.now() - startedAt);
 
       metric("cloud_compose.requests", 1, {

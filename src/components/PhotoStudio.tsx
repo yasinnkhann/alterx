@@ -1642,7 +1642,7 @@ export function PhotoStudio({
                         placeholder={
                           cloudAiByokKey
                             ? "Custom key saved (paste a new key to replace)"
-                            : "AIza..."
+                            : "Paste your Google AI Studio API key..."
                         }
                         autoComplete="off"
                         className="flex-1 rounded-lg border border-white/15 bg-black/60 px-3 py-1.5 text-xs text-white placeholder-white/35 focus:border-violet-400 focus:outline-none font-mono"
