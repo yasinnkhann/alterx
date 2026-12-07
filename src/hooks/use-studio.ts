@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AspectRatio,
+  CloudAiJobState,
+  CloudAiModelId,
+  CloudAiProvider,
+  CloudAiStatus,
+  CloudImageSize,
   CloudinaryUploadResult,
   EditEngine,
   EditHistoryItem,
@@ -53,6 +58,18 @@ import {
   defaultSubjectLabel,
   MAX_EXTRA_CAST_PHOTOS,
 } from "../lib/multi-photo";
+import {
+  buildSubjectsList,
+  checkCloudComposeStatus,
+  clearStoredGeminiKey,
+  CloudComposeError,
+  compileCloudComposePrompt,
+  compileCloudRefinePrompt,
+  formatCloudModelLabel,
+  readStoredGeminiKey,
+  runCloudComposeRequest,
+  saveStoredGeminiKey,
+} from "../lib/cloud-compose";
 
 const DEFAULT_PAGE_TITLE = "Alterx";
 const LOCAL_KNOWN_STORAGE_KEY = "alterx_local_enabled";
@@ -85,8 +102,20 @@ export function useStudio() {
   const [activeSamplePrompts, setActiveSamplePrompts] = useState<string[]>([]);
   const [promotingToCloud, setPromotingToCloud] = useState<boolean>(false);
 
-  // Engine & local AI health
+  // Engine, Cloud Multi-Photo AI (Nano Banana), & Local Mac AI health
   const [engine, setEngine] = useState<EditEngine>("cloud");
+  const [cloudAiStatus, setCloudAiStatus] = useState<CloudAiStatus | null>(null);
+  const [cloudAiModel, setCloudAiModel] = useState<CloudAiModelId>(
+    "gemini-nano-banana-2.1",
+  );
+  const [cloudAiImageSize, setCloudAiImageSize] =
+    useState<CloudImageSize>("1K");
+  const [cloudAiByokKey, setCloudAiByokKey] = useState<string>(() =>
+    readStoredGeminiKey(),
+  );
+  const [cloudAiJob, setCloudAiJob] = useState<CloudAiJobState | null>(null);
+  const [cloudAiLastProvider, setCloudAiLastProvider] =
+    useState<CloudAiProvider | null>(null);
   const [localHealth, setLocalHealth] = useState<LocalAiHealth | null>(null);
   const [checkingLocal, setCheckingLocal] = useState<boolean>(false);
   const [localModel, setLocalModel] = useState<LocalModelId>("qwen-2.1-turbo");
@@ -149,6 +178,8 @@ export function useStudio() {
 
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeJobIdRef = useRef<string | null>(null);
+  const cloudAiAbortRef = useRef<AbortController | null>(null);
+  const cloudAiTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const soundAlertsRef = useRef<boolean>(soundAlertsEnabled);
 
   useEffect(() => {
@@ -225,16 +256,47 @@ export function useStudio() {
     };
   }, [refreshGallery]);
 
+  const refreshCloudAiStatus = useCallback(async () => {
+    const status = await checkCloudComposeStatus();
+    setCloudAiStatus(status);
+    return status;
+  }, []);
+
+  const saveCloudAiByokKey = useCallback((key: string) => {
+    const clean = key.trim();
+    saveStoredGeminiKey(clean);
+    setCloudAiByokKey(clean);
+  }, []);
+
+  const clearCloudAiByokKey = useCallback(() => {
+    clearStoredGeminiKey();
+    setCloudAiByokKey("");
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    checkCloudComposeStatus().then((status) => {
+      if (active) setCloudAiStatus(status);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   useEffect(() => {
     return () => {
       if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+      if (cloudAiTimerRef.current) clearInterval(cloudAiTimerRef.current);
+      cloudAiAbortRef.current?.abort();
       document.title = DEFAULT_PAGE_TITLE;
     };
   }, []);
 
-  // Live Chrome Tab Title progress & ETA while rendering locally
+  // Live Chrome Tab Title progress & ETA while rendering (Local or Cloud AI)
   useEffect(() => {
-    if (
+    if (cloudAiJob?.status === "running") {
+      document.title = `(${cloudAiJob.elapsed}s · Cloud AI) ${DEFAULT_PAGE_TITLE}`;
+    } else if (
       localJob &&
       (localJob.status === "queued" || localJob.status === "running")
     ) {
@@ -247,11 +309,18 @@ export function useStudio() {
     } else {
       document.title = DEFAULT_PAGE_TITLE;
     }
-  }, [localJob]);
+  }, [localJob, cloudAiJob]);
 
   const hasPhoto = Boolean(publicId || originalUrl);
 
   const resetLocalEditState = () => {
+    cloudAiAbortRef.current?.abort();
+    cloudAiAbortRef.current = null;
+    if (cloudAiTimerRef.current) {
+      clearInterval(cloudAiTimerRef.current);
+      cloudAiTimerRef.current = null;
+    }
+    setCloudAiJob(null);
     setLocalResultUrl(null);
     setLocalPreviousResultUrl(null);
     setLocalLastSourceUrl(null);
@@ -312,7 +381,7 @@ export function useStudio() {
     setUploadError(null);
   };
 
-  /** Opens 2–5 uploaded local photos straight into the Multi-Photo Scene Composer (Local Mac AI) */
+  /** Opens 2–6 uploaded photos straight into the Multi-Photo Scene Composer (Cloud Nano Banana by default, with 1-click Local Mac AI toggle) */
   const handleMultiPhotoUpload = (
     photos: Array<{ dataUrl: string; name: string }>,
   ) => {
@@ -343,12 +412,12 @@ export function useStudio() {
     setActiveFilter("none");
     setMicroTuning(DEFAULT_MICRO_TUNING);
     setHistory([]);
-    setEngine("local");
+    // Default multi-photo sessions to frontier Cloud AI (Nano Banana) when available,
+    // while keeping Local Mac AI ($0) 1 click away!
+    const cloudReady = Boolean(cloudAiStatus?.serverConfigured || cloudAiByokKey);
+    setEngine(cloudReady || !localHealth?.ok ? "cloud_ai" : "local");
     setUploadStatus("success");
     setUploadError(null);
-    if (!localHealth?.ok) {
-      void refreshLocalHealth({ switchToLocal: true });
-    }
   };
 
   /** Promote a locally-opened private photo to Cloudinary on-demand when the user wants Cloud Photoshop tools */
@@ -396,7 +465,18 @@ export function useStudio() {
     setUploadError(null);
 
     if (preset) {
-      if (engine === "local" && localHealth?.ok && localHealth.mfluxInstalled) {
+      if (engine === "cloud_ai") {
+        setLayers([]);
+        setTimeout(() => {
+          void runCloudAiPrompt(preset.localPrompt, {
+            overrideSourceUrl: sample.secureUrl,
+          });
+        }, 50);
+      } else if (
+        engine === "local" &&
+        localHealth?.ok &&
+        localHealth.mfluxInstalled
+      ) {
         setLayers([]);
         setTimeout(() => {
           void runLocalAiPrompt(preset.localPrompt, {
@@ -443,12 +523,10 @@ export function useStudio() {
     setActiveFilter("none");
     setMicroTuning(DEFAULT_MICRO_TUNING);
     setHistory([]);
-    setEngine("local");
+    const cloudReady = Boolean(cloudAiStatus?.serverConfigured || cloudAiByokKey);
+    setEngine(cloudReady || !localHealth?.ok ? "cloud_ai" : "local");
     setUploadStatus("success");
     setUploadError(null);
-    if (!localHealth?.ok) {
-      void refreshLocalHealth({ switchToLocal: true });
-    }
   };
 
   const resetStudio = () => {
@@ -510,10 +588,7 @@ export function useStudio() {
     });
     setLocalComposeMode("cast");
     setLocalAspectRatio((prev) => (prev === "auto" ? "4:3" : prev));
-    setEngine("local");
-    if (!localHealth?.ok) {
-      void refreshLocalHealth({ switchToLocal: true });
-    }
+    setEngine((prev) => (prev === "cloud" ? "cloud_ai" : prev));
   };
 
   const addLocalReferenceFromUrl = (
@@ -536,7 +611,7 @@ export function useStudio() {
     });
     setLocalComposeMode("cast");
     setLocalAspectRatio((prev) => (prev === "auto" ? "4:3" : prev));
-    setEngine("local");
+    setEngine((prev) => (prev === "cloud" ? "cloud_ai" : prev));
   };
 
   const renameLocalReferenceImage = (id: string, label: string) => {
@@ -1058,6 +1133,246 @@ export function useStudio() {
     setLocalJob(null);
   };
 
+  // --- CLOUD MULTI-PHOTO AI (GEMINI NANO BANANA 2.1 / PRO) ---
+  const cancelCloudAiJob = useCallback(() => {
+    cloudAiAbortRef.current?.abort();
+    cloudAiAbortRef.current = null;
+    if (cloudAiTimerRef.current) {
+      clearInterval(cloudAiTimerRef.current);
+      cloudAiTimerRef.current = null;
+    }
+    setCloudAiJob(null);
+  }, []);
+
+  const executeCloudAiJob = async (opts: {
+    prompt: string;
+    sourceImage: string;
+    useCastReferences: boolean;
+    refineWithCastAnchor: boolean;
+    overrideAspectRatio?: LocalAspectRatio;
+  }) => {
+    cloudAiAbortRef.current?.abort();
+    if (cloudAiTimerRef.current) clearInterval(cloudAiTimerRef.current);
+
+    const controller = new AbortController();
+    cloudAiAbortRef.current = controller;
+
+    const primaryAnchorUrl = localBaseUrl || originalUrl;
+    const imageSources: string[] = [opts.sourceImage];
+
+    if (opts.useCastReferences && localReferenceImages.length > 0) {
+      for (const ref of localReferenceImages) {
+        imageSources.push(ref.dataUrl);
+      }
+    } else if (opts.refineWithCastAnchor && primaryAnchorUrl) {
+      if (primaryAnchorUrl !== opts.sourceImage) {
+        imageSources.push(primaryAnchorUrl);
+      }
+      // Include up to 2 extra original cast angles as identity anchors (max 4 total)
+      for (const ref of localReferenceImages.slice(0, 2)) {
+        if (ref.dataUrl !== opts.sourceImage) {
+          imageSources.push(ref.dataUrl);
+        }
+      }
+    }
+
+    const effectiveAspectRatio = opts.overrideAspectRatio ?? localAspectRatio;
+    const isMultiPhoto = opts.useCastReferences && imageSources.length > 1;
+    const anchorCount = opts.refineWithCastAnchor
+      ? Math.max(0, imageSources.length - 1)
+      : 0;
+
+    const compiledPrompt = opts.refineWithCastAnchor
+      ? compileCloudRefinePrompt({
+          rawPrompt: opts.prompt,
+          anchorCount,
+          styleMode: localStyleMode,
+        })
+      : compileCloudComposePrompt({
+          rawPrompt: opts.prompt,
+          subjects: buildSubjectsList(
+            primarySubjectLabel,
+            localReferenceImages.map((r) => r.label),
+          ),
+          grouping: localCastGrouping,
+          styleMode: localStyleMode,
+          isMultiPhoto,
+        });
+
+    setEngine("cloud_ai");
+    setLocalLastSourceUrl(opts.sourceImage);
+    setLocalLastOperation("edit");
+    setLocalLastPrompt(opts.prompt);
+    setLocalLastUsedCast(opts.useCastReferences);
+
+    const modelLabel = formatCloudModelLabel(cloudAiModel);
+    let elapsedSec = 0;
+
+    setCloudAiJob({
+      status: "running",
+      model: cloudAiModel,
+      elapsed: 0,
+      stage:
+        imageSources.length > 1
+          ? `Sending ${imageSources.length} photos to ${modelLabel}...`
+          : `Generating with ${modelLabel}...`,
+    });
+
+    cloudAiTimerRef.current = setInterval(() => {
+      elapsedSec += 1;
+      setCloudAiJob((prev) =>
+        prev && prev.status === "running"
+          ? {
+              ...prev,
+              elapsed: elapsedSec,
+              stage:
+                elapsedSec < 2
+                  ? imageSources.length > 1
+                    ? `Preparing ${imageSources.length} reference photos...`
+                    : `Sending photo to ${modelLabel}...`
+                  : `${modelLabel} is rendering natural lighting, anatomy & likeness...`,
+            }
+          : prev,
+      );
+    }, 1000);
+
+    try {
+      const result = await runCloudComposeRequest({
+        prompt: compiledPrompt,
+        model: cloudAiModel,
+        aspectRatio: effectiveAspectRatio,
+        imageSize: cloudAiImageSize,
+        imageSources,
+        byokApiKey: cloudAiByokKey || undefined,
+        signal: controller.signal,
+      });
+
+      if (cloudAiAbortRef.current !== controller) return;
+      if (cloudAiTimerRef.current) {
+        clearInterval(cloudAiTimerRef.current);
+        cloudAiTimerRef.current = null;
+      }
+      cloudAiAbortRef.current = null;
+
+      setLocalPreviousResultUrl(opts.sourceImage);
+      setLocalResultUrl(result.imageDataUrl);
+      setCloudAiLastProvider(result.provider);
+
+      const elapsedSec = Math.max(1, Math.round(result.elapsedMs / 1000));
+      setCloudAiJob({
+        status: "done",
+        model: result.model,
+        provider: result.provider,
+        elapsed: elapsedSec,
+        stage: `Completed in ${elapsedSec}s`,
+      });
+
+      const historyLabel = opts.prompt.slice(0, 38);
+      addToHistory({
+        label: historyLabel,
+        engine: "cloud_ai",
+        url: result.imageDataUrl,
+        aspectRatio,
+        filter: activeFilter,
+        prompt: opts.prompt,
+        cloudAiModel: result.model,
+      });
+
+      if (soundAlertsRef.current) {
+        playCompletionChime();
+        notifyRenderComplete(historyLabel);
+      }
+    } catch (err) {
+      if (cloudAiTimerRef.current) {
+        clearInterval(cloudAiTimerRef.current);
+        cloudAiTimerRef.current = null;
+      }
+      if (controller.signal.aborted) {
+        setCloudAiJob(null);
+        return;
+      }
+      cloudAiAbortRef.current = null;
+      const isCloudErr = err instanceof CloudComposeError;
+      setCloudAiJob({
+        status: "error",
+        model: cloudAiModel,
+        elapsed: elapsedSec,
+        stage: "Cloud AI generation failed",
+        error:
+          err instanceof Error
+            ? err.message
+            : "Could not complete Cloud AI generation.",
+        errorCode: isCloudErr ? err.code || null : null,
+      });
+    }
+  };
+
+  const runCloudAiPrompt = async (
+    prompt: string,
+    options?: {
+      overrideSourceUrl?: string;
+      overrideAspectRatio?: LocalAspectRatio;
+      forceComposeCast?: boolean;
+    },
+  ) => {
+    const cleanPrompt = prompt.trim();
+    if (!cleanPrompt) return;
+
+    const hasCast = localReferenceImages.length > 0;
+    const useCast =
+      hasCast &&
+      (options?.forceComposeCast ||
+        !localResultUrl ||
+        localComposeMode === "cast");
+
+    if (options?.overrideAspectRatio) {
+      setLocalAspectRatio(options.overrideAspectRatio);
+    }
+
+    const sourceImage =
+      options?.overrideSourceUrl ||
+      (useCast
+        ? localBaseUrl || originalUrl
+        : hasCast && localResultUrl
+          ? localResultUrl
+          : chainLocalEdits && localResultUrl
+            ? localResultUrl
+            : localBaseUrl || originalUrl);
+    if (!sourceImage) return;
+
+    const refineAnchor = Boolean(
+      !useCast &&
+        localResultUrl &&
+        (hasCast || (chainLocalEdits && sourceImage !== (localBaseUrl || originalUrl))),
+    );
+
+    await executeCloudAiJob({
+      prompt: cleanPrompt,
+      sourceImage,
+      useCastReferences: useCast,
+      refineWithCastAnchor: refineAnchor,
+      overrideAspectRatio: options?.overrideAspectRatio,
+    });
+  };
+
+  const regenerateCloudAiEdit = async () => {
+    if (!localLastPrompt.trim()) return;
+    const retrySource = localLastSourceUrl || localBaseUrl || originalUrl;
+    if (!retrySource) return;
+    const retryUseCast = localLastUsedCast && localReferenceImages.length > 0;
+    const retryRefineAnchor = Boolean(
+      !retryUseCast &&
+        localLastSourceUrl &&
+        localLastSourceUrl !== (localBaseUrl || originalUrl),
+    );
+    await executeCloudAiJob({
+      prompt: localLastPrompt,
+      sourceImage: retrySource,
+      useCastReferences: retryUseCast,
+      refineWithCastAnchor: retryRefineAnchor,
+    });
+  };
+
   // --- LOCAL GALLERY ACTIONS ---
   const loadGalleryItemIntoStudio = (item: LocalGalleryItem) => {
     setStudioSessionId((id) => id + 1);
@@ -1112,7 +1427,13 @@ export function useStudio() {
   };
 
   const applyPreset = (preset: StudioPreset) => {
-    if (engine === "local" && localHealth?.ok && localHealth.mfluxInstalled) {
+    if (engine === "cloud_ai") {
+      void runCloudAiPrompt(preset.localPrompt);
+    } else if (
+      engine === "local" &&
+      localHealth?.ok &&
+      localHealth.mfluxInstalled
+    ) {
       void runLocalAiPrompt(preset.localPrompt, {
         overrideAutoMask: preset.localAutoMask ?? "",
       });
@@ -1158,7 +1479,12 @@ export function useStudio() {
   const restoreHistoryItem = (item: EditHistoryItem) => {
     setAspectRatio(item.aspectRatio);
     setActiveFilter(item.filter);
-    if (item.engine === "local") {
+    if (item.engine === "cloud_ai") {
+      setEngine("cloud_ai");
+      setLocalResultUrl(item.url);
+      if (item.prompt) setLocalLastPrompt(item.prompt);
+      if (item.cloudAiModel) setCloudAiModel(item.cloudAiModel);
+    } else if (item.engine === "local") {
       setEngine("local");
       setLocalResultUrl(item.url);
       if (item.prompt) setLocalLastPrompt(item.prompt);
@@ -1201,9 +1527,9 @@ export function useStudio() {
   }, [publicId, layers, aspectRatio, activeFilter, originalUrl]);
 
   const activeResultUrl =
-    engine === "local"
-      ? localResultUrl || originalPreviewUrl
-      : cloudResultUrl || originalPreviewUrl;
+    engine === "cloud"
+      ? cloudResultUrl || originalPreviewUrl
+      : localResultUrl || originalPreviewUrl;
 
   const hasCloudEdits = useMemo(
     () =>
@@ -1220,6 +1546,8 @@ export function useStudio() {
 
   const isLocalGenerating =
     localJob?.status === "queued" || localJob?.status === "running";
+
+  const isCloudAiGenerating = cloudAiJob?.status === "running";
 
   return {
     // Source & upload
@@ -1244,9 +1572,24 @@ export function useStudio() {
     loadDuoSamplePhotos,
     resetStudio,
 
-    // Engine & Local Mac AI
+    // Engine, Cloud Multi-Photo AI & Local Mac AI
     engine,
     setEngine,
+    cloudAiStatus,
+    refreshCloudAiStatus,
+    cloudAiModel,
+    setCloudAiModel,
+    cloudAiImageSize,
+    setCloudAiImageSize,
+    cloudAiByokKey,
+    saveCloudAiByokKey,
+    clearCloudAiByokKey,
+    cloudAiJob,
+    cloudAiLastProvider,
+    isCloudAiGenerating,
+    runCloudAiPrompt,
+    regenerateCloudAiEdit,
+    cancelCloudAiJob,
     localHealth,
     checkingLocal,
     isLocalGenerating,

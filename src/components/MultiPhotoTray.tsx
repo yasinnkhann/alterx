@@ -228,7 +228,7 @@ export function MultiPhotoTray({
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         {castGrouping === "same_couple" ? (
           <p className="text-pink-100/80">
-            All <strong className="text-white">{totalPhotos} photos</strong> lock the faces, smiles &amp; height of the{" "}
+            All <strong className="text-white">{totalPhotos} photos</strong> lock the faces, features &amp; proportions of the{" "}
             <strong className="text-white">exact same 2 people</strong> — just describe the scene below.{" "}
             <span className="text-white/50">
               Tip: clear faces without sunglasses give the sharpest likeness.
@@ -551,7 +551,7 @@ export function MultiPhotoTray({
           <span className="text-[10px] text-white/55">
             {composeMode === "cast"
               ? "Creates a fresh scene from your original photos above."
-              : "Edits the current result while keeping faces anchored to Photo #1."}
+              : "Edits the current result while keeping faces anchored to your reference photo(s)."}
           </span>
         </div>
       )}

@@ -16,7 +16,34 @@ export type UploadStatus = "idle" | "uploading" | "success" | "error";
 
 export type StudioMode = "photo" | "motion";
 
-export type EditEngine = "local" | "cloud";
+export type EditEngine = "cloud_ai" | "local" | "cloud";
+
+export type CloudAiModelId = "gemini-nano-banana-2.1" | "gemini-3-pro-image";
+
+export type CloudImageSize = "1K" | "2K";
+
+export type CloudAiProvider =
+  | "vercel-ai-gateway"
+  | "gemini-direct"
+  | "gemini-byok";
+
+export interface CloudAiStatus {
+  ok: boolean;
+  serverConfigured: boolean;
+  defaultProvider: "vercel-ai-gateway" | "gemini-direct" | null;
+  hasGatewayAuth: boolean;
+  hasDirectGeminiKey: boolean;
+}
+
+export interface CloudAiJobState {
+  status: "running" | "done" | "error";
+  stage: string;
+  model: CloudAiModelId;
+  elapsed: number;
+  provider?: CloudAiProvider;
+  error?: string | null;
+  errorCode?: string | null;
+}
 
 export type LocalModelId = "flux2-klein-4b" | "qwen-2.1-turbo";
 
@@ -179,6 +206,7 @@ export interface EditHistoryItem {
   layers?: PhotoLayer[];
   prompt?: string;
   localModel?: LocalModelId;
+  cloudAiModel?: CloudAiModelId;
   seed?: number;
   timestamp: number;
 }

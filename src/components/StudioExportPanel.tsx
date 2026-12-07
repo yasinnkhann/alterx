@@ -194,7 +194,7 @@ export function StudioExportPanel({
       const finalBlob = await renderToCanvasBlob(
         rawBlob,
         mimeType,
-        engine === "local",
+        engine !== "cloud",
       );
 
       const objectUrl = URL.createObjectURL(finalBlob);
@@ -223,7 +223,7 @@ export function StudioExportPanel({
       const pngBlob = await renderToCanvasBlob(
         rawBlob,
         "image/png",
-        engine === "local",
+        engine !== "cloud",
       );
       await navigator.clipboard.write([
         new ClipboardItem({ "image/png": pngBlob }),

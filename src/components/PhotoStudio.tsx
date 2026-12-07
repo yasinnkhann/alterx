@@ -1,6 +1,11 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import type {
   AspectRatio,
+  CloudAiJobState,
+  CloudAiModelId,
+  CloudAiProvider,
+  CloudAiStatus,
+  CloudImageSize,
   EditEngine,
   EditHistoryItem,
   LocalAiHealth,
@@ -46,6 +51,10 @@ import {
   getMicroTuningCssFilter,
   getVignetteOverlayStyle,
 } from "../lib/micro-tuning";
+import {
+  formatCloudModelLabel,
+  formatCloudProviderLabel,
+} from "../lib/cloud-compose";
 import { cn } from "../lib/utils";
 import {
   AlertCircle,
@@ -57,6 +66,7 @@ import {
   ChevronUp,
   ChevronsLeftRight,
   Clock,
+  Cloud,
   Columns2,
   Copy,
   Cpu,
@@ -64,6 +74,7 @@ import {
   Download,
   Eraser,
   Expand,
+  ExternalLink,
   Eye,
   EyeOff,
   Film,
@@ -72,6 +83,7 @@ import {
   ImagePlus,
   Images,
   Infinity as InfinityIcon,
+  KeyRound,
   Layers,
   Loader2,
   Lock,
@@ -116,12 +128,32 @@ interface PhotoStudioProps {
   localPreviousResultUrl: string | null;
   hasCloudEdits: boolean;
 
-  // Engine & Local Mac AI
+  // Engine, Cloud Multi-Photo AI & Local Mac AI
   activeSamplePrompts?: string[];
   promotingToCloud?: boolean;
   onPromoteLocalToCloud?: () => Promise<void>;
   engine: EditEngine;
   onEngineChange: (engine: EditEngine) => void;
+  cloudAiStatus: CloudAiStatus | null;
+  cloudAiModel: CloudAiModelId;
+  onCloudAiModelChange: (model: CloudAiModelId) => void;
+  cloudAiImageSize: CloudImageSize;
+  onCloudAiImageSizeChange: (size: CloudImageSize) => void;
+  cloudAiByokKey: string;
+  onSaveCloudAiByokKey: (key: string) => void;
+  onClearCloudAiByokKey: () => void;
+  cloudAiJob: CloudAiJobState | null;
+  cloudAiLastProvider: CloudAiProvider | null;
+  onRunCloudAiPrompt: (
+    prompt: string,
+    options?: {
+      overrideSourceUrl?: string;
+      overrideAspectRatio?: LocalAspectRatio;
+      forceComposeCast?: boolean;
+    },
+  ) => void;
+  onRegenerateCloudAiEdit: () => void;
+  onCancelCloudAiJob: () => void;
   localHealth: LocalAiHealth | null;
   checkingLocal?: boolean;
   onRefreshLocalHealth: () => Promise<LocalAiHealth | null>;
@@ -272,6 +304,19 @@ export function PhotoStudio({
   onPromoteLocalToCloud,
   engine,
   onEngineChange,
+  cloudAiStatus,
+  cloudAiModel,
+  onCloudAiModelChange,
+  cloudAiImageSize,
+  onCloudAiImageSizeChange,
+  cloudAiByokKey,
+  onSaveCloudAiByokKey,
+  onClearCloudAiByokKey,
+  cloudAiJob,
+  cloudAiLastProvider,
+  onRunCloudAiPrompt,
+  onRegenerateCloudAiEdit,
+  onCancelCloudAiJob,
   localHealth,
   checkingLocal = false,
   onRefreshLocalHealth,
@@ -384,6 +429,8 @@ export function PhotoStudio({
   const [localPrompt, setLocalPrompt] = useState("");
   const [brushMaskOpen, setBrushMaskOpen] = useState(false);
   const [showProControls, setShowProControls] = useState(false);
+  const [showCloudKeyPanel, setShowCloudKeyPanel] = useState(false);
+  const [draftGeminiKey, setDraftGeminiKey] = useState("");
   const refFileInputRef = useRef<HTMLInputElement | null>(null);
   const localPromptInputRef = useRef<HTMLInputElement | null>(null);
   const [cloudTool, setCloudTool] = useState<CloudToolMode>("smart");
@@ -402,6 +449,19 @@ export function PhotoStudio({
   const localConnected = Boolean(localHealth?.ok && localHealth.mfluxInstalled);
   const isLocalGenerating =
     localJob?.status === "queued" || localJob?.status === "running";
+  const isCloudAiGenerating = cloudAiJob?.status === "running";
+  const isAnyGenerativeRunning = isLocalGenerating || isCloudAiGenerating;
+  const isGenerativeEngine = engine === "local" || engine === "cloud_ai";
+  const cloudAiReady = Boolean(
+    cloudAiStatus?.serverConfigured || cloudAiByokKey.trim(),
+  );
+  const activeCloudProviderLabel = cloudAiByokKey.trim()
+    ? "Direct Gemini (Your Key)"
+    : cloudAiStatus?.defaultProvider === "gemini-direct"
+      ? "Direct Gemini API"
+      : cloudAiStatus?.defaultProvider === "vercel-ai-gateway"
+        ? "Vercel AI Gateway"
+        : "API Key Needed";
   const isMultiPhotoMode = localReferenceImages.length > 0;
   const isMultiAnglePack =
     localCastGrouping === "same_couple" || localCastGrouping === "same_person";
@@ -501,7 +561,11 @@ export function PhotoStudio({
     readyCloudUrls.has(cloudResultUrl);
 
   const isResultReady =
-    engine === "local" ? !isLocalGenerating : isCloudUrlReady;
+    engine === "local"
+      ? !isLocalGenerating
+      : engine === "cloud_ai"
+        ? !isCloudAiGenerating
+        : isCloudUrlReady;
 
   const handleCloudReady = () => {
     if (!cloudResultUrl) return;
@@ -539,6 +603,21 @@ export function PhotoStudio({
     onRunLocalPrompt(localPrompt.trim());
   };
 
+  const handleCloudAiSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!localPrompt.trim() || isCloudAiGenerating) return;
+    onRunCloudAiPrompt(localPrompt.trim());
+  };
+
+  const handleSaveByokKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = draftGeminiKey.trim();
+    if (!trimmed) return;
+    onSaveCloudAiByokKey(trimmed);
+    setDraftGeminiKey("");
+    setShowCloudKeyPanel(false);
+  };
+
   const handleCopyLocalCmd = async () => {
     await navigator.clipboard.writeText("git clone https://github.com/yasinnkhann/alterx.git && cd alterx && npm run local-ai");
     setCopiedCmd(true);
@@ -574,7 +653,7 @@ export function PhotoStudio({
     (engine === "local" && localLastOperation === "cutout" && Boolean(localResultUrl));
 
   const canComparePrevious =
-    engine === "local" &&
+    isGenerativeEngine &&
     Boolean(localPreviousResultUrl) &&
     localPreviousResultUrl !== originalPreviewUrl &&
     localPreviousResultUrl !== activeResultUrl;
@@ -602,10 +681,46 @@ export function PhotoStudio({
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-6 pb-16 animate-studio-enter">
+      {/* Shared hidden file picker for adding cast photos from either Cloud AI or Local AI */}
+      <input
+        ref={refFileInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void onAddReferenceFiles(e.target.files);
+            e.target.value = "";
+          }
+        }}
+      />
+
       {/* TOP STUDIO TOOLBAR */}
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         {/* ENGINE SWITCHER */}
-        <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1 self-start">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1 self-start">
+          <button
+            type="button"
+            onClick={() => onEngineChange("cloud_ai")}
+            className={cn(
+              "inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition cursor-pointer",
+              engine === "cloud_ai"
+                ? "bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-md shadow-indigo-600/30"
+                : "text-white/70 hover:text-white hover:bg-white/5",
+            )}
+            title="Frontier cloud image realism & multi-photo composer powered by Gemini Nano Banana 2.1 / Pro"
+          >
+            <Cloud className="h-3.5 w-3.5" />
+            <span>Cloud AI (Nano Banana)</span>
+            {cloudAiReady && (
+              <span
+                className="h-2 w-2 rounded-full bg-emerald-300"
+                title={activeCloudProviderLabel}
+              />
+            )}
+          </button>
+
           <button
             type="button"
             disabled={checkingLocal}
@@ -631,7 +746,7 @@ export function PhotoStudio({
               <InfinityIcon className="h-3.5 w-3.5" />
             )}
             <span>
-              {checkingLocal ? "Checking Mac..." : "Local Mac AI (Unlimited)"}
+              {checkingLocal ? "Checking Mac..." : "Local Mac AI ($0)"}
             </span>
             {localConnected && (
               <span
@@ -652,7 +767,7 @@ export function PhotoStudio({
             )}
           >
             <Zap className="h-3.5 w-3.5" />
-            <span>Cloud Photoshop</span>
+            <span>Cloud Layers</span>
             {layers.filter((l) => l.enabled).length > 0 && (
               <span className="rounded-full bg-black/30 px-1.5 py-0.5 text-[10px]">
                 {layers.filter((l) => l.enabled).length}
@@ -852,6 +967,95 @@ export function PhotoStudio({
               </div>
             )}
 
+            {/* Cloud AI (Nano Banana) Live Processing Overlay */}
+            {engine === "cloud_ai" && isCloudAiGenerating && cloudAiJob && (
+              <div className="flex min-h-[420px] flex-col items-center justify-center rounded-xl bg-black/55 p-6 text-center border border-violet-500/30">
+                <div className="relative mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500/20 to-indigo-500/20 border border-violet-400/35">
+                  <Loader2 className="h-8 w-8 animate-spin text-violet-300" />
+                  <Sparkles className="absolute -bottom-1 -right-1 h-5 w-5 text-amber-300" />
+                </div>
+
+                <h3 className="text-base font-semibold text-white">
+                  Generating with {formatCloudModelLabel(cloudAiJob.model)}
+                </h3>
+                <p className="mt-1.5 max-w-md text-xs text-violet-200/90">
+                  {cloudAiJob.stage}
+                </p>
+
+                <div className="mt-4 w-full max-w-sm">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-white/10 border border-white/10">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-violet-500 via-indigo-400 to-amber-300 animate-pulse transition-all duration-500"
+                      style={{
+                        width: `${Math.min(92, Math.max(18, cloudAiJob.elapsed * 9))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white/5 px-3 py-1 text-white/75 border border-white/10">
+                    <Clock className="h-3.5 w-3.5 text-violet-300" />
+                    <span>
+                      {cloudAiJob.elapsed}s elapsed · {activeCloudProviderLabel}
+                    </span>
+                  </span>
+                  <span className="rounded-full bg-violet-500/15 px-2.5 py-1 text-violet-200 border border-violet-400/25">
+                    {cloudAiImageSize} ·{" "}
+                    {localAspectRatio === "auto" ? "Auto" : localAspectRatio}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onCancelCloudAiJob}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-1.5 text-xs font-medium text-red-300 hover:bg-red-500/20 transition cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Cancel Generation
+                </button>
+              </div>
+            )}
+
+            {/* Cloud AI Error Banner */}
+            {engine === "cloud_ai" && cloudAiJob?.status === "error" && (
+              <div className="mb-4 flex flex-wrap items-start justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs text-red-200">
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="font-semibold text-red-200">
+                      Cloud AI Generation Error
+                    </p>
+                    <p className="mt-0.5 text-red-200/85 break-words">
+                      {cloudAiJob.error}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {(cloudAiJob.errorCode === "MISSING_API_KEY" ||
+                    cloudAiJob.errorCode === "INVALID_API_KEY" ||
+                    cloudAiJob.errorCode === "INSUFFICIENT_CREDITS" ||
+                    cloudAiJob.errorCode === "VERIFICATION_REQUIRED") && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCloudKeyPanel(true)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-violet-500 cursor-pointer"
+                    >
+                      <KeyRound className="h-3 w-3" />
+                      Set Gemini API Key
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onEngineChange("local")}
+                    className="rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/20 cursor-pointer"
+                  >
+                    Use Local Mac AI
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Local AI Error Banner */}
             {engine === "local" && localJob?.status === "error" && (
               <div className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs text-red-200">
@@ -866,16 +1070,17 @@ export function PhotoStudio({
                 </div>
                 <button
                   type="button"
-                  onClick={() => onEngineChange("cloud")}
+                  onClick={() => onEngineChange("cloud_ai")}
                   className="shrink-0 rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/20 cursor-pointer"
                 >
-                  Use Cloud
+                  Try Cloud AI
                 </button>
               </div>
             )}
 
             {/* Active Image Canvas */}
             {!(engine === "local" && isLocalGenerating) &&
+              !(engine === "cloud_ai" && isCloudAiGenerating) &&
               originalPreviewUrl &&
               activeResultUrl && (
                 <>
@@ -932,7 +1137,7 @@ export function PhotoStudio({
                       />
                     </div>
                   ) : viewMode === "result" ? (
-                    engine === "local" && isMultiPhotoMode && !localResultUrl ? (
+                    isGenerativeEngine && isMultiPhotoMode && !localResultUrl ? (
                       /* Multi-Photo Scene Cast Stage (before first generation) */
                       <div className="space-y-4">
                         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -1168,13 +1373,13 @@ export function PhotoStudio({
                       <div className="grid gap-5 md:grid-cols-2">
                         <div>
                           <p className="mb-2 text-xs font-medium text-white/50">
-                            {engine === "local" &&
+                            {isGenerativeEngine &&
                             isMultiPhotoMode &&
                             compareTarget === "original"
                               ? `Source Cast (${1 + localReferenceImages.length} photos)`
                               : `Before (${effectiveBeforeLabel})`}
                           </p>
-                          {engine === "local" &&
+                          {isGenerativeEngine &&
                           isMultiPhotoMode &&
                           compareTarget === "original" ? (
                             <div className="grid grid-cols-2 gap-2 rounded-xl bg-black/40 border border-white/10 p-2">
@@ -1218,7 +1423,13 @@ export function PhotoStudio({
                         </div>
                         <div>
                           <p className="mb-2 text-xs font-medium text-indigo-400">
-                            After ({engine === "local" ? "Local MLX AI" : "Cloud AI"})
+                            After (
+                            {engine === "local"
+                              ? "Local MLX AI"
+                              : engine === "cloud_ai"
+                                ? formatCloudModelLabel(cloudAiModel)
+                                : "Cloud Layers"}
+                            )
                           </p>
                           <div
                             className={cn(
@@ -1312,7 +1523,456 @@ export function PhotoStudio({
 
           {/* FLOATING PROMPT COMMAND BAR */}
           <div className="glass-card border border-indigo-500/25 bg-white/[0.04] p-4 sm:p-5">
-            {engine === "local" ? (
+            {engine === "cloud_ai" ? (
+              /* === CLOUD MULTI-PHOTO AI PROMPT BAR (GEMINI NANO BANANA 2.1 / PRO) === */
+              <form onSubmit={handleCloudAiSubmit} className="space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Cloud className="h-4 w-4 text-violet-400" />
+                    <span className="text-xs font-semibold text-white">
+                      Cloud Multi-Photo AI
+                    </span>
+                    <span
+                      className={cn(
+                        "rounded-full px-2 py-0.5 text-[10px] font-medium border",
+                        cloudAiReady
+                          ? "bg-violet-500/15 text-violet-200 border-violet-400/30"
+                          : "bg-amber-500/15 text-amber-200 border-amber-400/30",
+                      )}
+                    >
+                      {activeCloudProviderLabel}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowCloudKeyPanel((v) => !v)}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-medium border transition cursor-pointer",
+                        showCloudKeyPanel || cloudAiByokKey
+                          ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
+                          : "border-white/10 bg-white/5 text-white/60 hover:text-white",
+                      )}
+                      title="Optionally use your own Google AI Studio Gemini API key"
+                    >
+                      <KeyRound className="h-3 w-3" />
+                      {cloudAiByokKey ? "Custom Key Active" : "API Key"}
+                    </button>
+                  </div>
+
+                  {/* Cloud Model Selector */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onCloudAiModelChange("gemini-nano-banana-2.1")
+                      }
+                      className={cn(
+                        "rounded-lg px-2.5 py-1 text-[11px] font-medium transition cursor-pointer border",
+                        cloudAiModel === "gemini-nano-banana-2.1"
+                          ? "border-violet-400 bg-violet-600/30 text-violet-100"
+                          : "border-white/10 bg-white/5 text-white/60 hover:text-white",
+                      )}
+                      title="Fast frontier multi-photo realism (~6s)"
+                    >
+                      🍌 Nano Banana 2.1 (Fast)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onCloudAiModelChange("gemini-3-pro-image")
+                      }
+                      className={cn(
+                        "rounded-lg px-2.5 py-1 text-[11px] font-medium transition cursor-pointer border",
+                        cloudAiModel === "gemini-3-pro-image"
+                          ? "border-amber-400 bg-amber-500/25 text-amber-100"
+                          : "border-white/10 bg-white/5 text-white/60 hover:text-white",
+                      )}
+                      title="Maximum fidelity & reasoning for complex poses, hands, and lighting (~12s)"
+                    >
+                      ✨ Nano Banana Pro (Max Realism)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Optional BYOK Gemini API Key Panel */}
+                {(showCloudKeyPanel || (!cloudAiReady && cloudAiStatus !== null)) && (
+                  <div className="rounded-xl border border-violet-500/30 bg-black/45 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                        <KeyRound className="h-3.5 w-3.5 text-amber-300" />
+                        <span>Google Gemini API Key (Optional BYOK)</span>
+                      </div>
+                      <a
+                        href="https://aistudio.google.com/apikey"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] text-violet-300 hover:text-violet-200 underline"
+                      >
+                        Get key at Google AI Studio
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                    <p className="text-[11px] text-white/60 leading-relaxed">
+                      {cloudAiStatus?.serverConfigured
+                        ? "Server-side Vercel AI Gateway is already active — no key needed. Paste your own Gemini API key here only if you prefer direct Google AI Studio billing."
+                        : "Paste a Google AI Studio API key to generate directly via Gemini Nano Banana. Your key is stored only in this browser and sent securely per request."}
+                    </p>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="password"
+                        value={draftGeminiKey}
+                        onChange={(e) => setDraftGeminiKey(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleSaveByokKey(e);
+                          }
+                        }}
+                        placeholder={
+                          cloudAiByokKey
+                            ? "Custom key saved (paste a new key to replace)"
+                            : "AIza..."
+                        }
+                        autoComplete="off"
+                        className="flex-1 rounded-lg border border-white/15 bg-black/60 px-3 py-1.5 text-xs text-white placeholder-white/35 focus:border-violet-400 focus:outline-none font-mono"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={!draftGeminiKey.trim()}
+                          onClick={handleSaveByokKey}
+                          className="rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 px-3 py-1.5 text-xs font-semibold text-white transition cursor-pointer"
+                        >
+                          Save Key
+                        </button>
+                        {cloudAiByokKey && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClearCloudAiByokKey();
+                              setDraftGeminiKey("");
+                            }}
+                            className="rounded-lg border border-red-500/35 bg-red-500/15 hover:bg-red-500/25 px-2.5 py-1.5 text-xs font-medium text-red-200 transition cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Quick Multi-Photo & Engine Action Strip */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={
+                      isCloudAiGenerating ||
+                      localReferenceImages.length >= MAX_EXTRA_CAST_PHOTOS
+                    }
+                    onClick={() => refFileInputRef.current?.click()}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-medium transition cursor-pointer border",
+                      isMultiPhotoMode
+                        ? "border-cyan-500/50 bg-cyan-500/15 text-cyan-200"
+                        : "border-cyan-500/30 bg-cyan-500/[0.08] text-cyan-200 hover:bg-cyan-500/20 hover:border-cyan-400/50",
+                    )}
+                    title="Combine up to 6 photos (e.g. multiple angles of a couple or separate people) into one photorealistic scene"
+                  >
+                    {isMultiPhotoMode ? (
+                      <Users className="h-3.5 w-3.5 text-cyan-300" />
+                    ) : (
+                      <ImagePlus className="h-3.5 w-3.5 text-cyan-400" />
+                    )}
+                    {isMultiPhotoMode
+                      ? `Scene Cast (${1 + localReferenceImages.length}/${1 + MAX_EXTRA_CAST_PHOTOS})`
+                      : "+ Combine Photos"}
+                  </button>
+
+                  {localConnected && (
+                    <button
+                      type="button"
+                      onClick={() => onEngineChange("local")}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/20 transition cursor-pointer"
+                      title="Keep your exact cast photos & prompt and run unlimited $0 renders on your Mac GPU"
+                    >
+                      <InfinityIcon className="h-3.5 w-3.5 text-emerald-300" />
+                      Switch to Local Mac AI ($0)
+                    </button>
+                  )}
+                </div>
+
+                {/* Active Multi-Photo Scene Cast Board */}
+                {isMultiPhotoMode && originalPreviewUrl && (
+                  <MultiPhotoTray
+                    primaryImageUrl={originalPreviewUrl}
+                    primaryLabel={primarySubjectLabel}
+                    onPrimaryLabelChange={onPrimarySubjectLabelChange}
+                    onRemovePrimary={onRemovePrimaryCastPhoto}
+                    referenceImages={localReferenceImages}
+                    onAddFiles={onAddReferenceFiles}
+                    onAddSamplePhoto={handleAddSampleToCast}
+                    onRenameReference={onRenameReferenceImage}
+                    onPromoteToPrimary={onPromoteReferenceToPrimary}
+                    onRemoveReference={onRemoveReferenceImage}
+                    onClearAllReferences={onClearReferenceImages}
+                    onInsertTag={handleInsertCastTag}
+                    onTriggerFilePicker={() => refFileInputRef.current?.click()}
+                    composeMode={localComposeMode}
+                    onComposeModeChange={onLocalComposeModeChange}
+                    castGrouping={localCastGrouping}
+                    onCastGroupingChange={onLocalCastGroupingChange}
+                    hasGeneratedResult={Boolean(localResultUrl)}
+                    disabled={isCloudAiGenerating}
+                  />
+                )}
+
+                {/* Accident Guard when a generated scene exists and prompt looks like a refinement tweak */}
+                {isMultiPhotoMode &&
+                  localResultUrl &&
+                  localComposeMode === "cast" &&
+                  looksLikeRefinementPrompt(localPrompt) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+                      <span>
+                        Looks like you want to tweak the current result — switch to{" "}
+                        <strong>Tweak Current Result</strong> so your scene isn&apos;t replaced by the original photos.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onLocalComposeModeChange("refine")}
+                        className="shrink-0 rounded-lg bg-amber-500/25 border border-amber-400/40 px-2.5 py-1 font-semibold text-amber-100 hover:bg-amber-500/35 cursor-pointer"
+                      >
+                        Switch to Tweak Result
+                      </button>
+                    </div>
+                  )}
+
+                {/* Main Prompt Input + Generate + New Take */}
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      ref={localPromptInputRef}
+                      type="text"
+                      value={localPrompt}
+                      onChange={(e) => setLocalPrompt(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (
+                          (e.metaKey || e.ctrlKey) &&
+                          e.key === "Enter" &&
+                          localPrompt.trim() &&
+                          !isCloudAiGenerating
+                        ) {
+                          e.preventDefault();
+                          onRunCloudAiPrompt(localPrompt.trim());
+                        }
+                      }}
+                      placeholder={
+                        isMultiPhotoMode
+                          ? localComposeMode === "refine" && localResultUrl
+                            ? "Tweak the current result... e.g. 'Make expressions focused and natural, warm gym lighting'"
+                            : localCastGrouping === "same_couple"
+                              ? "Describe where the two of you should be... e.g. 'Doing Brazilian jiu-jitsu sparring on blue mats, intense focused expressions'"
+                              : localCastGrouping === "same_person"
+                                ? "Describe any scene or outfit... e.g. 'Editorial portrait in a sunlit loft wearing a charcoal coat'"
+                                : `Describe what ${uniqueGroupedTags[0] || castTags[0]} and ${uniqueGroupedTags[1] || castTags[1]} should do together...`
+                          : localResultUrl && chainLocalEdits
+                            ? "Describe a follow-up edit... e.g. 'Make lighting warmer golden hour' or 'Change outfit to tailored charcoal blazer'"
+                            : "Describe any scene or edit... e.g. 'Candid 35mm café photo in Paris at golden hour, keep exact face'"
+                      }
+                      className="w-full rounded-xl border border-white/15 bg-black/50 px-4 py-3 text-sm text-white placeholder-white/40 focus:border-violet-400 focus:outline-none focus:ring-1 focus:ring-violet-400 pr-9"
+                    />
+                    {localPrompt && (
+                      <button
+                        type="button"
+                        onClick={() => setLocalPrompt("")}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 hover:text-white cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="submit"
+                      disabled={!localPrompt.trim() || isCloudAiGenerating}
+                      className={cn(
+                        "inline-flex flex-1 sm:flex-initial items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-white transition cursor-pointer shadow-lg",
+                        localPrompt.trim() && !isCloudAiGenerating
+                          ? isMultiPhotoMode &&
+                            (localComposeMode === "cast" || !localResultUrl)
+                            ? isMultiAnglePack
+                              ? "bg-gradient-to-r from-pink-600 via-violet-600 to-indigo-600 hover:from-pink-500 hover:to-indigo-500 shadow-violet-600/30"
+                              : "bg-gradient-to-r from-violet-600 to-cyan-600 hover:from-violet-500 hover:to-cyan-500 shadow-violet-600/30"
+                            : "bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 shadow-indigo-600/30"
+                          : "bg-white/10 text-white/40 cursor-not-allowed",
+                      )}
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      {isMultiPhotoMode &&
+                      localResultUrl &&
+                      localComposeMode === "refine"
+                        ? "Tweak This Result"
+                        : isMultiPhotoMode
+                          ? localCastGrouping === "same_couple"
+                            ? "Generate Couple Scene"
+                            : localCastGrouping === "same_person"
+                              ? "Generate Multi-Angle"
+                              : "Combine Scene"
+                          : "Generate with Cloud AI"}
+                    </button>
+
+                    {localResultUrl && localLastPrompt && !isCloudAiGenerating && (
+                      <button
+                        type="button"
+                        onClick={onRegenerateCloudAiEdit}
+                        title={`Generate a fresh take of "${localLastPrompt}"`}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-3 text-xs font-semibold text-white/85 hover:bg-white/10 hover:text-white transition cursor-pointer"
+                      >
+                        <Dices className="h-4 w-4 text-violet-300" />
+                        <span className="hidden md:inline">New Take</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Quick Suggestions Row */}
+                {!localPrompt.trim() && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[10px] text-white/40 uppercase font-semibold tracking-wider">
+                      Try:
+                    </span>
+                    {(isMultiPhotoMode
+                      ? buildQuickMultiPhotoIdeas(
+                          uniqueGroupedTags,
+                          localCastGrouping,
+                        )
+                      : activeSamplePrompts.length > 0
+                        ? activeSamplePrompts
+                        : LOCAL_PROMPT_IDEAS.slice(0, 4)
+                    ).map((idea) => (
+                      <button
+                        key={idea}
+                        type="button"
+                        onClick={() => setLocalPrompt(idea)}
+                        className="rounded-full border border-violet-500/25 bg-violet-500/[0.07] px-2.5 py-0.5 text-[10px] text-violet-100/85 hover:border-violet-400/50 hover:bg-violet-500/15 hover:text-white transition cursor-pointer truncate max-w-[290px]"
+                      >
+                        {idea}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Primary Controls Row: Resolution + Aspect Ratio + Alerts */}
+                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 text-[11px] text-white/75 pt-0.5">
+                  {/* Cloud Output Size */}
+                  <div className="flex items-center gap-1">
+                    <span className="text-white/45">Quality:</span>
+                    {(
+                      [
+                        { id: "1K", label: "1K (Fast)" },
+                        { id: "2K", label: "2K (Ultra)" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onCloudAiImageSizeChange(opt.id)}
+                        className={cn(
+                          "rounded px-2 py-0.5 transition cursor-pointer border",
+                          cloudAiImageSize === opt.id
+                            ? "border-violet-400 bg-violet-600/30 text-violet-100"
+                            : "border-white/10 bg-white/5 text-white/50 hover:text-white",
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Output Aspect Ratio / Framing */}
+                  <div className="flex items-center gap-1">
+                    <span className="text-white/45">Frame:</span>
+                    {LOCAL_ASPECT_RATIO_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        title={opt.hint}
+                        onClick={() => onLocalAspectRatioChange(opt.id)}
+                        className={cn(
+                          "rounded px-1.5 py-0.5 transition cursor-pointer border",
+                          localAspectRatio === opt.id
+                            ? "border-cyan-500 bg-cyan-600/30 text-cyan-100"
+                            : "border-white/10 bg-white/5 text-white/50 hover:text-white",
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Single-photo chaining toggle */}
+                  {localResultUrl && !isMultiPhotoMode && (
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={chainLocalEdits}
+                        onChange={(e) =>
+                          onChainLocalEditsChange(e.target.checked)
+                        }
+                        className="accent-violet-500 rounded"
+                      />
+                      <span>Continue from latest</span>
+                    </label>
+                  )}
+
+                  {/* Sound / Desktop Alert Bell */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !soundAlertsEnabled;
+                      onSoundAlertsEnabledChange(next);
+                      if (next) void onRequestDesktopNotifications();
+                    }}
+                    className={cn(
+                      "ml-auto inline-flex items-center gap-1 rounded-md px-2 py-0.5 border transition cursor-pointer",
+                      soundAlertsEnabled
+                        ? "border-violet-500/30 bg-violet-500/10 text-violet-200"
+                        : "border-white/10 bg-white/5 text-white/45",
+                    )}
+                    title="Play chime & notify when generation completes"
+                  >
+                    {soundAlertsEnabled ? (
+                      <Bell className="h-3 w-3" />
+                    ) : (
+                      <BellOff className="h-3 w-3" />
+                    )}
+                    <span>{soundAlertsEnabled ? "Alerts" : "Muted"}</span>
+                  </button>
+                </div>
+
+                {/* Style Directives Row */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] text-white/45 mr-0.5">
+                    Style:
+                  </span>
+                  {LOCAL_STYLE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id || "default"}
+                      type="button"
+                      onClick={() => onLocalStyleModeChange(opt.id)}
+                      className={cn(
+                        "rounded-full px-2.5 py-0.5 text-[10px] font-medium transition cursor-pointer border",
+                        localStyleMode === opt.id
+                          ? "border-violet-400 bg-violet-600/30 text-violet-100"
+                          : "border-white/10 bg-white/[0.03] text-white/55 hover:text-white hover:bg-white/10",
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </form>
+            ) : engine === "local" ? (
               /* === LOCAL MAC AI PROMPT BAR (UNLIMITED $0) === */
               !localConnected ? (
                 <div className="space-y-4">
@@ -1453,19 +2113,6 @@ export function PhotoStudio({
                       {localMaskDataUrl ? "Edit Brush Mask" : "Paint Mask"}
                     </button>
 
-                    <input
-                      ref={refFileInputRef}
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files && e.target.files.length > 0) {
-                          void onAddReferenceFiles(e.target.files);
-                          e.target.value = "";
-                        }
-                      }}
-                    />
                     <button
                       type="button"
                       disabled={
@@ -1479,7 +2126,7 @@ export function PhotoStudio({
                           ? "border-cyan-500/50 bg-cyan-500/15 text-cyan-200"
                           : "border-cyan-500/30 bg-cyan-500/[0.08] text-cyan-200 hover:bg-cyan-500/20 hover:border-cyan-400/50",
                       )}
-                      title="Combine up to 5 photos (e.g. Person A + Person B, an outfit, pet, or background) into one AI scene"
+                      title="Combine up to 6 photos (e.g. Person A + Person B, an outfit, pet, or background) into one AI scene"
                     >
                       {isMultiPhotoMode ? (
                         <Users className="h-3.5 w-3.5 text-cyan-300" />
@@ -1490,6 +2137,18 @@ export function PhotoStudio({
                         ? `Scene Cast (${1 + localReferenceImages.length}/${1 + MAX_EXTRA_CAST_PHOTOS})`
                         : "+ Combine Photos"}
                     </button>
+
+                    {isMultiPhotoMode && (
+                      <button
+                        type="button"
+                        onClick={() => onEngineChange("cloud_ai")}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/35 bg-violet-500/15 px-3 py-1.5 text-[11px] font-semibold text-violet-100 hover:bg-violet-500/25 transition cursor-pointer"
+                        title="Keep your exact cast photos & prompt and switch to frontier Cloud AI (Gemini Nano Banana 2.1 / Pro) for photorealistic faces & poses"
+                      >
+                        <Cloud className="h-3.5 w-3.5 text-violet-300" />
+                        ✨ Try Cloud Nano Banana
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -2511,7 +3170,11 @@ export function PhotoStudio({
                           loading="lazy"
                         />
                         <span className="absolute top-1.5 left-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-white">
-                          {item.engine === "local" ? "♾️ Local" : "⚡ Cloud"}
+                          {item.engine === "cloud_ai"
+                            ? "🍌 Nano Banana"
+                            : item.engine === "local"
+                              ? "♾️ Local"
+                              : "⚡ Layers"}
                         </span>
                         <button
                           type="button"
@@ -2552,7 +3215,7 @@ export function PhotoStudio({
               )}
             >
               <Layers className="h-3.5 w-3.5" />
-              {engine === "local" ? "Tools" : "Layers"}
+              {engine === "cloud" ? "Layers" : "Tools"}
             </button>
             <button
               type="button"
@@ -2585,8 +3248,68 @@ export function PhotoStudio({
           {/* TAB 1: LAYERS & CURATED PRESETS */}
           {inspectorTab === "layers" && (
             <div className="space-y-4">
-              {/* Active Layer Stack (Cloud Mode) */}
-              {engine === "cloud" ? (
+              {/* Active Layer Stack (Cloud Layers Mode) vs Cloud AI / Local AI Session Card */}
+              {engine === "cloud_ai" ? (
+                <div className="glass-card border border-violet-500/25 bg-violet-500/[0.05] p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-violet-200 flex items-center gap-1.5">
+                      <Cloud className="h-3.5 w-3.5 text-violet-400" />
+                      Cloud AI Session
+                    </span>
+                    <span className="text-[10px] text-white/60">
+                      {formatCloudModelLabel(cloudAiModel)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-white/65">
+                    {localLastPrompt
+                      ? `Last scene: "${localLastPrompt}"`
+                      : "Powered by Gemini Nano Banana for realistic multi-photo scenes, natural anatomy, and sharp facial likeness."}
+                  </p>
+                  <div className="flex items-center justify-between rounded-lg bg-black/35 border border-white/10 px-2.5 py-1.5 text-[11px]">
+                    <span className="text-white/55">Route</span>
+                    <span className="font-medium text-violet-200 truncate max-w-[175px]">
+                      {cloudAiLastProvider
+                        ? formatCloudProviderLabel(cloudAiLastProvider)
+                        : activeCloudProviderLabel}
+                    </span>
+                  </div>
+
+                  {!isMultiPhotoMode && (
+                    <button
+                      type="button"
+                      disabled={isCloudAiGenerating}
+                      onClick={() => refFileInputRef.current?.click()}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/20 transition cursor-pointer disabled:opacity-40"
+                    >
+                      <Users className="h-3.5 w-3.5 text-cyan-300" />
+                      + Combine With Another Photo
+                    </button>
+                  )}
+
+                  {localConnected && (
+                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        disabled={isAnyGenerativeRunning}
+                        onClick={() => onRunLocalUpscale("2x")}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-black/35 px-2.5 py-2 text-[11px] font-medium text-white/80 hover:border-amber-500/40 hover:bg-amber-500/10 transition cursor-pointer disabled:opacity-40"
+                        title="Upscale the current result 2× locally on your Apple Silicon Mac ($0)"
+                      >
+                        <ZoomIn className="h-3.5 w-3.5 text-amber-400" />
+                        2× Local Upscale
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onOpenGallery}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-2 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/20 transition cursor-pointer"
+                      >
+                        <Images className="h-3.5 w-3.5 text-emerald-400" />
+                        Library ({galleryCount})
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : engine === "cloud" ? (
                 <div className="glass-card border border-white/10 bg-white/[0.03] p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -2767,8 +3490,8 @@ export function PhotoStudio({
                 </div>
               )}
 
-              {/* Dedicated Multi-Photo Scene Presets (when 2+ photos are loaded) */}
-              {engine === "local" && isMultiPhotoMode && (
+              {/* Dedicated Multi-Photo Scene Presets (when 2+ photos are loaded in Cloud AI or Local AI) */}
+              {isGenerativeEngine && isMultiPhotoMode && (
                 <div
                   className={cn(
                     "glass-card border p-4 space-y-3",
@@ -2813,17 +3536,27 @@ export function PhotoStudio({
                       <button
                         key={preset.id}
                         type="button"
-                        disabled={isLocalGenerating || !localConnected}
+                        disabled={
+                          isAnyGenerativeRunning ||
+                          (engine === "local" && !localConnected)
+                        }
                         onClick={() => {
                           const builtPrompt = preset.buildPrompt(
                             uniqueGroupedTags,
                             localCastGrouping,
                           );
                           setLocalPrompt(builtPrompt);
-                          onRunLocalPrompt(builtPrompt, {
-                            overrideAspectRatio: preset.recommendedAspect,
-                            forceComposeCast: true,
-                          });
+                          if (engine === "cloud_ai") {
+                            onRunCloudAiPrompt(builtPrompt, {
+                              overrideAspectRatio: preset.recommendedAspect,
+                              forceComposeCast: true,
+                            });
+                          } else {
+                            onRunLocalPrompt(builtPrompt, {
+                              overrideAspectRatio: preset.recommendedAspect,
+                              forceComposeCast: true,
+                            });
+                          }
                         }}
                         className="w-full rounded-xl border border-white/10 bg-black/30 p-3 text-left hover:border-cyan-400/50 hover:bg-cyan-500/10 transition cursor-pointer disabled:opacity-45"
                       >
@@ -2884,7 +3617,7 @@ export function PhotoStudio({
                     <button
                       key={preset.id}
                       type="button"
-                      disabled={isLocalGenerating}
+                      disabled={isAnyGenerativeRunning}
                       onClick={() => onApplyPreset(preset)}
                       className="w-full rounded-xl border border-white/10 bg-black/25 p-3 text-left hover:border-indigo-500/50 hover:bg-indigo-500/10 transition cursor-pointer disabled:opacity-50"
                     >

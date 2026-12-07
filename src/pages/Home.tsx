@@ -39,8 +39,10 @@ export default function Home() {
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [setupModalOpen, setSetupModalOpen] = useState(false);
 
+  const motionEngine = studio.engine === "local" ? "local" : "cloud";
+
   const motion = useMotion({
-    engine: studio.engine,
+    engine: motionEngine,
     localHealth: studio.localHealth,
     soundAlertsEnabled: studio.soundAlertsEnabled,
     onGalleryUpdated: () => {
@@ -56,9 +58,9 @@ export default function Home() {
 
   const handleReset = () => {
     if (
-      studio.isLocalGenerating &&
+      (studio.isLocalGenerating || studio.isCloudAiGenerating) &&
       !window.confirm(
-        "A local GPU render is still running. Cancel it and choose a new photo?",
+        "An AI render is still running. Cancel it and choose a new photo?",
       )
     ) {
       return;
@@ -144,9 +146,10 @@ export default function Home() {
           >
             <Camera className="h-3.5 w-3.5" />
             <span>Photo</span>
-            {studio.isLocalGenerating && studioMode !== "photo" && (
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            )}
+            {(studio.isLocalGenerating || studio.isCloudAiGenerating) &&
+              studioMode !== "photo" && (
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              )}
           </button>
 
           <button
@@ -245,7 +248,7 @@ export default function Home() {
         >
           <MotionStudio
             motion={motion}
-            engine={studio.engine}
+            engine={motionEngine}
             onEngineChange={studio.setEngine}
             localHealth={studio.localHealth}
             checkingLocal={studio.checkingLocal}
@@ -290,6 +293,19 @@ export default function Home() {
           onPromoteLocalToCloud={studio.promoteLocalPhotoToCloud}
           engine={studio.engine}
           onEngineChange={studio.setEngine}
+          cloudAiStatus={studio.cloudAiStatus}
+          cloudAiModel={studio.cloudAiModel}
+          onCloudAiModelChange={studio.setCloudAiModel}
+          cloudAiImageSize={studio.cloudAiImageSize}
+          onCloudAiImageSizeChange={studio.setCloudAiImageSize}
+          cloudAiByokKey={studio.cloudAiByokKey}
+          onSaveCloudAiByokKey={studio.saveCloudAiByokKey}
+          onClearCloudAiByokKey={studio.clearCloudAiByokKey}
+          cloudAiJob={studio.cloudAiJob}
+          cloudAiLastProvider={studio.cloudAiLastProvider}
+          onRunCloudAiPrompt={studio.runCloudAiPrompt}
+          onRegenerateCloudAiEdit={studio.regenerateCloudAiEdit}
+          onCancelCloudAiJob={studio.cancelCloudAiJob}
           localHealth={studio.localHealth}
           checkingLocal={studio.checkingLocal}
           onRefreshLocalHealth={studio.refreshLocalHealth}

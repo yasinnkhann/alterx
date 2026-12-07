@@ -482,8 +482,8 @@ export function LandingPage({
 
       <footer className="border-t border-white/10 px-6 py-8 text-center text-xs text-white/40">
         <p>
-          Alterx · Powered by Local Apple Silicon MLX (mflux) &amp; Cloudinary
-          Generative AI
+          Alterx · Powered by Gemini Nano Banana, Local Apple Silicon MLX (mflux) &amp;
+          Cloudinary Generative AI
         </p>
       </footer>
     </div>
