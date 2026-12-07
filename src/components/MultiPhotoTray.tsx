@@ -303,7 +303,14 @@ export function MultiPhotoTray({
       )}
 
       {/* Visual Cast / Reference Angle Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5">
+      <div
+        className={cn(
+          "grid gap-2.5",
+          isMultiAnglePack
+            ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4"
+            : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3",
+        )}
+      >
         {/* Card #1: Primary Photo */}
         <div
           className={cn(
