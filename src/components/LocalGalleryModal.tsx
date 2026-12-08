@@ -63,8 +63,13 @@ function getOperationBadge(item: LocalGalleryItem): string {
       return "✂️ Shorts Clip";
     case "faceless_short":
       return "🎬 Faceless Short";
-    default:
-      return item.model === "qwen-2.1-turbo" ? "🎯 Qwen 2.1" : "⚡ FLUX.2";
+    default: {
+      if (item.model === "qwen-2.1") return "🎯 Qwen 2.1 Base";
+      if (item.model === "qwen-2.1-turbo") return "⚡ Qwen 2.1 Turbo";
+      if (item.model === "flux3-image-klein") return "✨ FLUX.3";
+      if (item.model === "flux2-klein-9b") return "🔥 FLUX.2 9B";
+      return "⚡ FLUX.2";
+    }
   }
 }
 

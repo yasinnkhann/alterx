@@ -115,23 +115,6 @@ ACTIVE_PROCESSES: dict[str, subprocess.Popen[str]] = {}
 GEN_SEMAPHORE = threading.Semaphore(1)  # Serialize MLX GPU runs so 16GB RAM never thrashes
 
 LOCAL_MODELS = {
-    "flux3-image-klein": {
-        "id": "flux3-image-klein",
-        "name": "FLUX.3 Klein (New · Best Realism)",
-        "description": "Latest FLUX 3 architecture (16 steps, 1-10 ref photos, ~5.3GB 4-bit — free HF license accept once)",
-        "binary": "mflux-generate-flux3-edit",
-        "cli_model": "flux3-image-klein",
-        "family": "flux3",
-        "hf_repo": "black-forest-labs/flux-3-image-klein",
-        "gated": True,
-        "default_steps": 16,
-        "supports_auto_mask": False,
-        "supports_brush_mask": False,
-        "supports_verify": False,
-        "supports_strength": False,
-        "supports_multi_image": True,
-        "supports_negative_prompt": False,
-    },
     "qwen-2.1": {
         "id": "qwen-2.1",
         "name": "Qwen 2.1 Base (Full CFG · No Login)",
@@ -163,40 +146,6 @@ LOCAL_MODELS = {
         "supports_brush_mask": True,
         "supports_verify": True,
         "supports_strength": True,
-        "supports_multi_image": True,
-        "supports_negative_prompt": False,
-    },
-    "flux2-klein-9b": {
-        "id": "flux2-klein-9b",
-        "name": "FLUX.2 Klein 9B (9B · Multi-Photo)",
-        "description": "Larger 9B 4-step FLUX.2 model with sharper faces & poses (~7GB 4-bit — free HF license accept once)",
-        "binary": "mflux-generate-flux2-edit",
-        "cli_model": "flux2-klein-9b",
-        "family": "flux2",
-        "hf_repo": "black-forest-labs/FLUX.2-klein-9B",
-        "gated": True,
-        "default_steps": 4,
-        "supports_auto_mask": False,
-        "supports_brush_mask": False,
-        "supports_verify": False,
-        "supports_strength": False,
-        "supports_multi_image": True,
-        "supports_negative_prompt": False,
-    },
-    "flux2-klein-4b": {
-        "id": "flux2-klein-4b",
-        "name": "FLUX.2 Klein 4B (Fastest)",
-        "description": "Fastest 4-step local editing & multi-photo drafts (~20-60s on M1 Pro)",
-        "binary": "mflux-generate-flux2-edit",
-        "cli_model": "flux2-klein-4b",
-        "family": "flux2",
-        "hf_repo": "black-forest-labs/FLUX.2-klein-4B",
-        "gated": False,
-        "default_steps": 4,
-        "supports_auto_mask": False,
-        "supports_brush_mask": False,
-        "supports_verify": False,
-        "supports_strength": False,
         "supports_multi_image": True,
         "supports_negative_prompt": False,
     },
@@ -1013,7 +962,7 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
             if not isinstance(ref_images, list):
                 ref_images = []
 
-            model_id = str(payload.get("model") or "flux2-klein-4b")
+            model_id = str(payload.get("model") or "qwen-2.1-turbo")
             resolution = int(payload.get("resolution") or 768)
             strength = payload.get("strength")
             quantize = int(payload.get("quantize") or 4)
@@ -1082,7 +1031,7 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                 if not prompt:
                     raise ValueError("Prompt cannot be empty")
                 if model_id not in LOCAL_MODELS:
-                    model_id = "flux2-klein-4b"
+                    model_id = "qwen-2.1-turbo"
                 spec = LOCAL_MODELS[model_id]
                 binary = find_binary(spec["binary"])
                 if not binary:
@@ -1145,46 +1094,34 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                             pass
                     cmd.extend(["--lora", lora_path, scale_str])
 
-                if family == "flux2":
-                    cmd.append("--small-decoder")
-                    if out_dims:
-                        cmd.extend(["--width", str(out_dims[0]), "--height", str(out_dims[1])])
-                    elif resolution:
-                        cmd.extend(["--width", str(resolution), "--height", str(resolution)])
-                elif family == "flux3":
-                    if out_dims:
-                        cmd.extend(["--width", str(out_dims[0]), "--height", str(out_dims[1])])
-                    elif resolution:
-                        cmd.extend(["--width", str(resolution), "--height", str(resolution)])
-                else:
-                    # Qwen 2.1 Base (full CFG) & Qwen 2.1 Turbo
-                    cmd.extend(["--output-resolution", str(resolution)])
-                    if out_dims:
-                        cmd.extend(["--width", str(out_dims[0]), "--height", str(out_dims[1])])
-                    if family == "qwen":
-                        cmd.extend(["--guidance", "3.0", "--use-step-cache"])
+                # Qwen 2.1 Base (full CFG) & Qwen 2.1 Turbo
+                cmd.extend(["--output-resolution", str(resolution)])
+                if out_dims:
+                    cmd.extend(["--width", str(out_dims[0]), "--height", str(out_dims[1])])
+                if family == "qwen":
+                    cmd.extend(["--guidance", "3.0", "--use-step-cache"])
 
-                    if mask_data_url and isinstance(mask_data_url, str) and "," in mask_data_url:
-                        mask_path = TMP_DIR / f"{job_id}_mask.png"
-                        decode_image_source(mask_data_url, mask_path)
-                        temp_files.append(mask_path)
-                        cmd.extend(["--mask-image", str(mask_path)])
-                    elif auto_mask and not is_multi_image:
-                        cmd.extend(["--auto-mask", auto_mask])
+                if mask_data_url and isinstance(mask_data_url, str) and "," in mask_data_url:
+                    mask_path = TMP_DIR / f"{job_id}_mask.png"
+                    decode_image_source(mask_data_url, mask_path)
+                    temp_files.append(mask_path)
+                    cmd.extend(["--mask-image", str(mask_path)])
+                elif auto_mask and not is_multi_image:
+                    cmd.extend(["--auto-mask", auto_mask])
 
-                    if strength is not None:
-                        try:
-                            s_val = max(0.1, min(1.0, float(strength)))
-                            if s_val < 0.99:
-                                cmd.extend(["--strength", f"{s_val:.2f}"])
-                        except (TypeError, ValueError):
-                            pass
-                    # Skip Qwen3-VL prompt rewriter for multi-photo jobs: its single-image
-                    # template strips <image1>/<image2> tags and locks Pose/Background to Photo 1.
-                    if payload.get("enhancePrompt") and not is_multi_image:
-                        cmd.append("--enhance-prompt")
-                    if payload.get("verify") and not is_multi_image:
-                        cmd.append("--verify")
+                if strength is not None:
+                    try:
+                        s_val = max(0.1, min(1.0, float(strength)))
+                        if s_val < 0.99:
+                            cmd.extend(["--strength", f"{s_val:.2f}"])
+                    except (TypeError, ValueError):
+                        pass
+                # Skip Qwen3-VL prompt rewriter for multi-photo jobs: its single-image
+                # template strips <image1>/<image2> tags and locks Pose/Background to Photo 1.
+                if payload.get("enhancePrompt") and not is_multi_image:
+                    cmd.append("--enhance-prompt")
+                if payload.get("verify") and not is_multi_image:
+                    cmd.append("--verify")
 
                 photo_note = f" · {len(image_paths_args)} photos" if is_multi_image else ""
                 dims_note = f", {out_dims[0]}×{out_dims[1]}" if out_dims else ""

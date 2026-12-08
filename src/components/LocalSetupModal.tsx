@@ -109,7 +109,7 @@ export function LocalSetupModal({
                 </span>
               </div>
               <p className="text-xs text-white/50">
-                Run FLUX.2 &amp; Qwen 2.1 directly on your Apple Silicon GPU
+                Run Qwen 2.1 directly on your Apple Silicon GPU
               </p>
             </div>
           </div>
@@ -226,7 +226,7 @@ export function LocalSetupModal({
                 Your Mac is Connected &amp; Ready!
               </h4>
               <p className="text-xs text-white/70 max-w-md mx-auto leading-relaxed">
-                FLUX.2 Klein 4B and Qwen 2.1 Turbo are ready on your Apple Silicon GPU.
+                Qwen 2.1 Base and Qwen 2.1 Turbo are ready on your Apple Silicon GPU.
                 Photos stay 100% private on your Mac and auto-save to{" "}
                 <code className="text-emerald-300 font-mono">
                   {localHealth?.galleryDir || "~/Pictures/Alterx"}

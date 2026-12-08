@@ -39,12 +39,7 @@ export interface CloudAiJobState {
   errorCode?: string | null;
 }
 
-export type LocalModelId =
-  | "flux3-image-klein"
-  | "qwen-2.1"
-  | "qwen-2.1-turbo"
-  | "flux2-klein-9b"
-  | "flux2-klein-4b";
+export type LocalModelId = "qwen-2.1" | "qwen-2.1-turbo";
 
 export type LocalOperation =
   | "edit"

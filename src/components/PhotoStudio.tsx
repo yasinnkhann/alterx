@@ -266,11 +266,8 @@ const LOCAL_STYLE_OPTIONS: Array<{ id: LocalStyleMode; label: string }> = [
 ];
 
 const LOCAL_MODEL_LABELS: Record<LocalModelId, string> = {
-  "flux3-image-klein": "FLUX.3 Klein",
   "qwen-2.1": "Qwen 2.1 Base",
   "qwen-2.1-turbo": "Qwen 2.1 Turbo",
-  "flux2-klein-9b": "FLUX.2 Klein 9B",
-  "flux2-klein-4b": "FLUX.2 Klein 4B",
 };
 
 const QUICK_NEGATIVE_PRESETS = [
@@ -439,7 +436,6 @@ export function PhotoStudio({
   const [showCloudKeyPanel, setShowCloudKeyPanel] = useState(false);
   const [draftCfAccountId, setDraftCfAccountId] = useState(cloudAiCfAccountId);
   const [draftCfApiToken, setDraftCfApiToken] = useState("");
-  const [copiedHfCmd, setCopiedHfCmd] = useState(false);
   const refFileInputRef = useRef<HTMLInputElement | null>(null);
   const localPromptInputRef = useRef<HTMLInputElement | null>(null);
   const [cloudTool, setCloudTool] = useState<CloudToolMode>("smart");
@@ -473,14 +469,6 @@ export function PhotoStudio({
         ? "Cloudflare Free · Server"
         : "Free CF Token Needed (No Card)";
   const qwenLocalSelected = isQwenLocalModel(localModel);
-  const selectedLocalModelInfo = localHealth?.models?.find(
-    (m) => m.id === localModel,
-  );
-  const selectedLocalNeedsHfUnlock = Boolean(
-    selectedLocalModelInfo?.gated &&
-      !selectedLocalModelInfo?.cached &&
-      !localHealth?.hfLoggedIn,
-  );
   const isMultiPhotoMode = localReferenceImages.length > 0;
   const isMultiAnglePack =
     localCastGrouping === "same_couple" || localCastGrouping === "same_person";
@@ -637,12 +625,6 @@ export function PhotoStudio({
     setDraftCfAccountId(cleanId);
     setDraftCfApiToken("");
     setShowCloudKeyPanel(false);
-  };
-
-  const handleCopyHfLoginCmd = async () => {
-    await navigator.clipboard.writeText("hf auth login");
-    setCopiedHfCmd(true);
-    setTimeout(() => setCopiedHfCmd(false), 2000);
   };
 
   const handleCopyLocalCmd = async () => {
@@ -2095,17 +2077,10 @@ export function PhotoStudio({
                       </span>
                     </div>
 
-                    {/* Model Selector (5 Local Apple Silicon MLX Models — All $0 Unlimited) */}
+                    {/* Model Selector (Qwen 2.1 Apple Silicon MLX Models — $0 Unlimited, Zero Login) */}
                     <div className="flex flex-wrap items-center gap-1.5">
                       {(
                         [
-                          {
-                            id: "flux3-image-klein",
-                            label: "✨ FLUX.3 Klein (New)",
-                            activeClass:
-                              "border-amber-400 bg-amber-500/25 text-amber-100",
-                            hint: "Latest FLUX 3 (16 steps, 1-10 ref photos, ~5.3GB 4-bit — free HF license accept once)",
-                          },
                           {
                             id: "qwen-2.1",
                             label: "🎯 Qwen 2.1 Base (Full CFG)",
@@ -2115,24 +2090,10 @@ export function PhotoStudio({
                           },
                           {
                             id: "qwen-2.1-turbo",
-                            label: "⚡ Qwen 2.1 Turbo",
+                            label: "⚡ Qwen 2.1 Turbo (Fast)",
                             activeClass:
                               "border-indigo-500 bg-indigo-600/25 text-indigo-200",
-                            hint: "Fast 8-step Qwen 2.1 Turbo (already cached)",
-                          },
-                          {
-                            id: "flux2-klein-9b",
-                            label: "🔥 FLUX.2 9B",
-                            activeClass:
-                              "border-cyan-400 bg-cyan-600/25 text-cyan-100",
-                            hint: "Larger 9B 4-step FLUX.2 (~7GB 4-bit — free HF license accept once)",
-                          },
-                          {
-                            id: "flux2-klein-4b",
-                            label: "⚡ FLUX.2 4B (Fastest)",
-                            activeClass:
-                              "border-emerald-500 bg-emerald-600/25 text-emerald-200",
-                            hint: "Fastest 4-step drafts (already cached)",
+                            hint: "Fast 8-step Qwen 2.1 Turbo for quick edits & multi-photo (~1-2 min, already cached)",
                           },
                         ] as const
                       ).map((opt) => {
@@ -2164,50 +2125,6 @@ export function PhotoStudio({
                       })}
                     </div>
                   </div>
-
-                  {/* Friendly 1-time Free Hugging Face License Hint for Gated Local Models */}
-                  {selectedLocalNeedsHfUnlock && selectedLocalModelInfo?.hfRepo && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
-                      <span className="leading-relaxed">
-                        <strong>{LOCAL_MODEL_LABELS[localModel]}</strong> is{" "}
-                        <strong>$0 free (no card)</strong>, but needs a 1-time Hugging Face license click:{" "}
-                        <a
-                          href={`https://huggingface.co/${selectedLocalModelInfo.hfRepo}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="underline text-amber-200 hover:text-white font-semibold"
-                        >
-                          1) Click Agree ↗
-                        </a>{" "}
-                        then run <code className="rounded bg-black/40 px-1.5 py-0.5 font-mono text-emerald-200">hf auth login</code> once. Or use{" "}
-                        <button
-                          type="button"
-                          onClick={() => onLocalModelChange("qwen-2.1")}
-                          className="underline text-violet-200 hover:text-white font-semibold cursor-pointer"
-                        >
-                          Qwen 2.1 Base (zero login)
-                        </button>
-                        .
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleCopyHfLoginCmd}
-                        className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-black/40 px-2.5 py-1 text-[10px] font-semibold text-amber-100 hover:bg-black/60 cursor-pointer"
-                      >
-                        {copiedHfCmd ? (
-                          <>
-                            <Check className="h-3 w-3 text-emerald-400" />
-                            Copied
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3 w-3" />
-                            Copy hf auth login
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  )}
 
                   {/* Photoshop-Level Tools Strip: Brush Mask + Multi-Photo Reference + Local Upscale/Cutout */}
                   <div className="flex flex-wrap items-center gap-2">
@@ -2765,7 +2682,7 @@ export function PhotoStudio({
                           <span className="text-[11px] font-medium text-white/75">
                             Negative Prompt{" "}
                             <span className="text-[10px] text-white/40 font-normal">
-                              (Active on Qwen 2.1 Base — auto anti-plastic preset used if blank; ignored by distilled FLUX &amp; Turbo)
+                              (Active on Qwen 2.1 Base — auto anti-plastic preset used if blank; ignored by Turbo)
                             </span>
                           </span>
                           <div className="flex items-center gap-1">

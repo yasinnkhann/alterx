@@ -1397,14 +1397,10 @@ export function useStudio() {
     setLocalLastSourceUrl(item.imageUrl);
     setLocalLastPrompt(item.prompt || "");
     setLocalLastOperation(item.operation || "edit");
-    if (
-      item.model === "flux3-image-klein" ||
-      item.model === "qwen-2.1" ||
-      item.model === "qwen-2.1-turbo" ||
-      item.model === "flux2-klein-9b" ||
-      item.model === "flux2-klein-4b"
-    ) {
+    if (item.model === "qwen-2.1" || item.model === "qwen-2.1-turbo") {
       setLocalModel(item.model);
+    } else {
+      setLocalModel("qwen-2.1-turbo");
     }
     if (typeof item.seed === "number") {
       setLocalLastSeed(item.seed);
