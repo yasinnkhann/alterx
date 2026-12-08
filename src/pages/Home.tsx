@@ -301,6 +301,10 @@ export default function Home() {
           cloudAiByokKey={studio.cloudAiByokKey}
           onSaveCloudAiByokKey={studio.saveCloudAiByokKey}
           onClearCloudAiByokKey={studio.clearCloudAiByokKey}
+          cloudAiCfAccountId={studio.cloudAiCfAccountId}
+          cloudAiCfApiToken={studio.cloudAiCfApiToken}
+          onSaveCloudAiCfCredentials={studio.saveCloudAiCfCredentials}
+          onClearCloudAiCfCredentials={studio.clearCloudAiCfCredentials}
           cloudAiJob={studio.cloudAiJob}
           cloudAiLastProvider={studio.cloudAiLastProvider}
           onRunCloudAiPrompt={studio.runCloudAiPrompt}

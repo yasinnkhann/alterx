@@ -18,11 +18,17 @@ export type StudioMode = "photo" | "motion";
 
 export type EditEngine = "cloud_ai" | "local" | "cloud";
 
-export type CloudAiModelId = "gemini-nano-banana-2.1" | "gemini-3-pro-image";
+export type CloudAiModelId =
+  | "cf-flux-2-dev"
+  | "cf-flux-2-klein-9b"
+  | "gemini-nano-banana-2.1"
+  | "gemini-3-pro-image";
 
 export type CloudImageSize = "1K" | "2K";
 
 export type CloudAiProvider =
+  | "cloudflare-byok"
+  | "cloudflare-server"
   | "vercel-ai-gateway"
   | "gemini-direct"
   | "gemini-byok";
@@ -30,7 +36,12 @@ export type CloudAiProvider =
 export interface CloudAiStatus {
   ok: boolean;
   serverConfigured: boolean;
-  defaultProvider: "vercel-ai-gateway" | "gemini-direct" | null;
+  defaultProvider:
+    | "cloudflare-server"
+    | "vercel-ai-gateway"
+    | "gemini-direct"
+    | null;
+  hasCloudflareServer?: boolean;
   hasGatewayAuth: boolean;
   hasDirectGeminiKey: boolean;
 }
@@ -45,7 +56,12 @@ export interface CloudAiJobState {
   errorCode?: string | null;
 }
 
-export type LocalModelId = "flux2-klein-4b" | "qwen-2.1-turbo";
+export type LocalModelId =
+  | "flux3-image-klein"
+  | "qwen-2.1"
+  | "qwen-2.1-turbo"
+  | "flux2-klein-9b"
+  | "flux2-klein-4b";
 
 export type LocalOperation =
   | "edit"
@@ -60,6 +76,7 @@ export type LocalOperation =
 export type LocalStyleMode =
   | ""
   | "candid"
+  | "couple"
   | "identity"
   | "portrait"
   | "cinematic"
@@ -252,12 +269,16 @@ export interface LocalModelInfo {
   name: string;
   description: string;
   installed: boolean;
+  cached?: boolean;
+  gated?: boolean;
+  hfRepo?: string;
   defaultSteps: number;
   supportsAutoMask: boolean;
   supportsBrushMask?: boolean;
   supportsVerify: boolean;
   supportsStrength?: boolean;
   supportsMultiImage?: boolean;
+  supportsNegativePrompt?: boolean;
 }
 
 export interface PortraitPresetInfo {
@@ -337,6 +358,7 @@ export interface LocalAiHealth {
   galleryDir?: string;
   galleryCount?: number;
   autoStartInstalled?: boolean;
+  hfLoggedIn?: boolean;
   ollama: {
     connected: boolean;
     models: string[];

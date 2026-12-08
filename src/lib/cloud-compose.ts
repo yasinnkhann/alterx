@@ -14,6 +14,12 @@ import {
 } from "./multi-photo";
 
 const GEMINI_BYOK_STORAGE_KEY = "alterx_gemini_api_key";
+const CF_ACCOUNT_STORAGE_KEY = "alterx_cf_account_id";
+const CF_TOKEN_STORAGE_KEY = "alterx_cf_api_token";
+
+export function isCloudflareModel(model: CloudAiModelId): boolean {
+  return model === "cf-flux-2-dev" || model === "cf-flux-2-klein-9b";
+}
 
 export function readStoredGeminiKey(): string {
   try {
@@ -44,13 +50,66 @@ export function clearStoredGeminiKey(): void {
   }
 }
 
-export function formatCloudModelLabel(model: CloudAiModelId): string {
-  return model === "gemini-3-pro-image"
-    ? "Nano Banana Pro"
-    : "Nano Banana 2.1";
+export function readStoredCloudflareCredentials(): {
+  accountId: string;
+  apiToken: string;
+} {
+  try {
+    return {
+      accountId:
+        window.localStorage.getItem(CF_ACCOUNT_STORAGE_KEY)?.trim() || "",
+      apiToken: window.localStorage.getItem(CF_TOKEN_STORAGE_KEY)?.trim() || "",
+    };
+  } catch {
+    return { accountId: "", apiToken: "" };
+  }
 }
 
-export function formatCloudProviderLabel(provider?: CloudAiProvider | null): string {
+export function saveStoredCloudflareCredentials(
+  accountId: string,
+  apiToken: string,
+): void {
+  try {
+    const cleanId = accountId.trim();
+    const cleanToken = apiToken.trim();
+    if (cleanId) window.localStorage.setItem(CF_ACCOUNT_STORAGE_KEY, cleanId);
+    else window.localStorage.removeItem(CF_ACCOUNT_STORAGE_KEY);
+
+    if (cleanToken)
+      window.localStorage.setItem(CF_TOKEN_STORAGE_KEY, cleanToken);
+    else window.localStorage.removeItem(CF_TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function clearStoredCloudflareCredentials(): void {
+  try {
+    window.localStorage.removeItem(CF_ACCOUNT_STORAGE_KEY);
+    window.localStorage.removeItem(CF_TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function formatCloudModelLabel(model: CloudAiModelId): string {
+  switch (model) {
+    case "cf-flux-2-dev":
+      return "FLUX.2 [dev] 32B";
+    case "cf-flux-2-klein-9b":
+      return "FLUX.2 Klein 9B";
+    case "gemini-3-pro-image":
+      return "Nano Banana Pro";
+    default:
+      return "Nano Banana 2.1";
+  }
+}
+
+export function formatCloudProviderLabel(
+  provider?: CloudAiProvider | null,
+): string {
+  if (provider === "cloudflare-byok") return "Cloudflare Free (Your Token)";
+  if (provider === "cloudflare-server") return "Cloudflare Workers AI (Free)";
   if (provider === "gemini-byok") return "Direct Gemini (Your Key)";
   if (provider === "gemini-direct") return "Direct Gemini API";
   if (provider === "vercel-ai-gateway") return "Vercel AI Gateway";
@@ -61,8 +120,10 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function formatImageRefList(indices: number[]): string {
-  const labels = indices.map((i) => `Image ${i}`);
+function formatImageRefList(indices: number[], zeroIndexed: boolean): string {
+  const labels = indices.map((i) =>
+    zeroIndexed ? `image ${i - 1}` : `Image ${i}`,
+  );
   if (labels.length === 0) return "";
   if (labels.length === 1) return labels[0];
   if (labels.length === 2) return `${labels[0]} and ${labels[1]}`;
@@ -72,8 +133,9 @@ function formatImageRefList(indices: number[]): string {
 function formatSubjectGroupNatural(
   indices: number[],
   afterPreposition: boolean,
+  zeroIndexed: boolean,
 ): string {
-  const list = formatImageRefList(indices);
+  const list = formatImageRefList(indices, zeroIndexed);
   if (afterPreposition) return list;
   if (indices.length === 1) return `the subject from ${list}`;
   return `the exact same person shown across ${list}`;
@@ -83,6 +145,8 @@ function getCloudStyleDirective(styleMode: LocalStyleMode): string {
   switch (styleMode) {
     case "candid":
       return "Shoot as a raw, unretouched handheld camera photograph with authentic ambient lighting, natural skin pores and fine texture, slight optical lens grain, candid unposed body language, and zero beauty filter or studio AI gloss.";
+    case "couple":
+      return "Shoot as an authentic candid couple photograph on 35mm film: natural unposed chemistry, realistic relative heights and body proportions, genuine unforced facial expressions matching the moment (no stiff stock smiles), real unretouched skin pores, coherent ambient lighting and contact shadows.";
     case "identity":
       return "Prioritize exact 1:1 likeness of every person's facial bone structure, eyes, eyebrows, nose, mouth, hair, skin tone, and proportions from the reference photos above all stylization. Keep skin texture completely natural and realistic.";
     case "portrait":
@@ -100,7 +164,9 @@ function getCloudStyleDirective(styleMode: LocalStyleMode): string {
 
 /**
  * Compile a natural-language multi-photo (or single-photo) prompt tailored for
- * Gemini Nano Banana 2.1 / Nano Banana Pro.
+ * Cloud AI models:
+ * - Gemini Nano Banana uses 1-indexed ("Image 1", "Image 2")
+ * - Cloudflare FLUX.2 uses 0-indexed ("image 0", "image 1") matching input_image_0..3
  */
 export function compileCloudComposePrompt(opts: {
   rawPrompt: string;
@@ -108,31 +174,37 @@ export function compileCloudComposePrompt(opts: {
   grouping: LocalCastGrouping;
   styleMode: LocalStyleMode;
   isMultiPhoto: boolean;
+  zeroIndexed?: boolean;
 }): string {
   const trimmed = opts.rawPrompt.trim();
   if (!trimmed) return "";
 
+  const zeroIndexed = Boolean(opts.zeroIndexed);
   const styleSuffix = getCloudStyleDirective(opts.styleMode);
+  const effectiveSubjects = zeroIndexed
+    ? opts.subjects.slice(0, 4)
+    : opts.subjects;
 
-  if (!opts.isMultiPhoto || opts.subjects.length <= 1) {
-    return `Edit the attached photograph according to this request: ${trimmed}. Faithfully preserve the real subject's facial identity, hair, and natural skin texture unless the request asks to change them. ${styleSuffix}`;
+  if (!opts.isMultiPhoto || effectiveSubjects.length <= 1) {
+    const firstImg = zeroIndexed ? "image 0" : "the attached photograph";
+    return `Edit ${firstImg} according to this request: ${trimmed}. Faithfully preserve the real subject's facial identity, hair, and natural skin texture unless the request asks to change them. ${styleSuffix}`;
   }
 
-  const allIndices = opts.subjects.map((s) => s.index);
-  const allList = formatImageRefList(allIndices);
+  const allIndices = effectiveSubjects.map((s) => s.index);
+  const allList = formatImageRefList(allIndices, zeroIndexed);
 
   if (opts.grouping === "same_couple") {
     const body = trimmed.replace(/@(?:couple|us|both)\b/gi, "the couple");
-    return `All ${opts.subjects.length} attached reference photos (${allList}) show the EXACT SAME 2 people from different angles and lighting. Generate a single authentic photograph featuring ONLY these exact 2 people in the requested scene (do not add extra people unless explicitly asked): ${body}. Faithfully match both people's exact facial structure, eyes, nose, jawline, hair, skin tone, and relative heights/builds from ${allList}, while adapting their facial expressions, gaze, and body language 100% naturally to fit the requested moment (do NOT copy static smiles or poses from the reference photos unless asked). ${styleSuffix}`;
+    return `All ${effectiveSubjects.length} reference photos (${allList}) show the EXACT SAME 2 people from different angles and lighting. Generate a single authentic photograph featuring ONLY these exact 2 people in the requested scene (do not add extra people unless explicitly asked): ${body}. Faithfully match both people's exact facial structure, eyes, nose, jawline, hair, skin tone, and relative heights/builds from ${allList}, while adapting their facial expressions, gaze, and body language 100% naturally to fit the requested moment (do NOT copy static smiles or poses from the reference photos unless asked). ${styleSuffix}`;
   }
 
   if (opts.grouping === "same_person") {
     const body = trimmed.replace(/@(?:me|person|subject)\b/gi, "the person");
-    return `All ${opts.subjects.length} attached reference photos (${allList}) show the EXACT SAME person from different angles. Generate a single authentic photograph featuring ONLY this exact person: ${body}. Faithfully match their exact facial structure, eyes, hair, skin tone, and build from ${allList}, while adapting their expression, gaze, and pose naturally to fit the scene. ${styleSuffix}`;
+    return `All ${effectiveSubjects.length} reference photos (${allList}) show the EXACT SAME person from different angles. Generate a single authentic photograph featuring ONLY this exact person: ${body}. Faithfully match their exact facial structure, eyes, hair, skin tone, and build from ${allList}, while adapting their expression, gaze, and pose naturally to fit the scene. ${styleSuffix}`;
   }
 
   // Separate subjects (with automatic Smart Label Grouping for matching labels)
-  const groups = groupCastSubjects(opts.subjects);
+  const groups = groupCastSubjects(effectiveSubjects);
   let compiled = trimmed;
   const referencedIndices = new Set<number>();
 
@@ -149,7 +221,11 @@ export function compileCloudComposePrompt(opts: {
     compiled = compiled.replace(tagRe, (_match, offset: number, full: string) => {
       grp.indices.forEach((i) => referencedIndices.add(i));
       const prefix = full.slice(Math.max(0, offset - 16), offset);
-      return formatSubjectGroupNatural(grp.indices, prepositionBefore.test(prefix));
+      return formatSubjectGroupNatural(
+        grp.indices,
+        prepositionBefore.test(prefix),
+        zeroIndexed,
+      );
     });
 
     if (grp.label.length >= 3) {
@@ -165,13 +241,14 @@ export function compileCloudComposePrompt(opts: {
           return formatSubjectGroupNatural(
             grp.indices,
             prepositionBefore.test(prefix),
+            zeroIndexed,
           );
         },
       );
     }
   }
 
-  for (const subj of opts.subjects) {
+  for (const subj of effectiveSubjects) {
     const genericTagRe = new RegExp(
       `@(?:photo|image|person)\\s*${subj.index}(?![a-zA-Z0-9_])`,
       "gi",
@@ -184,6 +261,7 @@ export function compileCloudComposePrompt(opts: {
         return formatSubjectGroupNatural(
           [subj.index],
           prepositionBefore.test(prefix),
+          zeroIndexed,
         );
       },
     );
@@ -199,7 +277,7 @@ export function compileCloudComposePrompt(opts: {
       ? ` Note: ${multiAngleGroups
           .map(
             (g) =>
-              `${formatImageRefList(g.indices)} are multiple reference angles of the exact same person`,
+              `${formatImageRefList(g.indices, zeroIndexed)} are multiple reference angles of the exact same person`,
           )
           .join("; ")}.`
       : "";
@@ -207,10 +285,10 @@ export function compileCloudComposePrompt(opts: {
   let core: string;
   if (!referencesExtra) {
     if (groups.length === 1) {
-      core = `All ${opts.subjects.length} attached reference photos (${allList}) show the exact same subject from different angles. Generate a single authentic photograph: ${compiled}.`;
+      core = `All ${effectiveSubjects.length} reference photos (${allList}) show the exact same subject from different angles. Generate a single authentic photograph: ${compiled}.`;
     } else {
       const groupDescriptions = groups
-        .map((g) => formatSubjectGroupNatural(g.indices, false))
+        .map((g) => formatSubjectGroupNatural(g.indices, false, zeroIndexed))
         .join(" and ");
       core = `Generate a single authentic photograph featuring ONLY these ${groups.length} subjects together — ${groupDescriptions}: ${compiled}.${groupingNote}`;
     }
@@ -222,35 +300,36 @@ export function compileCloudComposePrompt(opts: {
 }
 
 /**
- * Compile a refinement prompt for "Tweak Current Result" in Cloud AI:
- * Image 1 = current generated scene to modify;
- * Image 2..N = original cast reference photo(s) strictly as facial identity anchors.
+ * Compile a refinement prompt for "Tweak Current Result" in Cloud AI.
  */
 export function compileCloudRefinePrompt(opts: {
   rawPrompt: string;
   anchorCount: number;
   styleMode: LocalStyleMode;
+  zeroIndexed?: boolean;
 }): string {
   const trimmed = opts.rawPrompt.trim();
   if (!trimmed) return "";
 
+  const zeroIndexed = Boolean(opts.zeroIndexed);
+  const mainLabel = zeroIndexed ? "image 0" : "Image 1";
   const styleSuffix = getCloudStyleDirective(opts.styleMode);
   if (opts.anchorCount <= 0) {
-    return `Edit Image 1 strictly preserving its existing scene, framing, outfits, and people while applying ONLY these changes: ${trimmed}. ${styleSuffix}`;
+    return `Edit ${mainLabel} strictly preserving its existing scene, framing, outfits, and people while applying ONLY these changes: ${trimmed}. ${styleSuffix}`;
   }
 
   const anchorIndices = Array.from(
     { length: opts.anchorCount },
     (_, i) => i + 2,
   );
-  const anchorList = formatImageRefList(anchorIndices);
-  return `Edit ONLY Image 1 — keep its scene setting, camera framing, outfits, lighting, and overall pose intact while applying ONLY the requested changes: ${trimmed}. Use ${anchorList} STRICTLY as facial identity reference anchors so the real people's faces, eyes, hair, and natural skin texture stay faithful — do NOT revert the background, pose, outfits, or smiles back to ${anchorList}. ${styleSuffix}`;
+  const anchorList = formatImageRefList(anchorIndices, zeroIndexed);
+  return `Edit ONLY ${mainLabel} — keep its scene setting, camera framing, outfits, lighting, and overall pose intact while applying ONLY the requested changes: ${trimmed}. Use ${anchorList} STRICTLY as facial identity reference anchors so the real people's faces, eyes, hair, and natural skin texture stay faithful — do NOT revert the background, pose, outfits, or smiles back to ${anchorList}. ${styleSuffix}`;
 }
 
 /**
- * Downscale and JPEG-compress an image in the browser so up to 6 iPhone photos
- * fit comfortably well below Vercel's 4.5 MB Function request body cap.
- * Falls back to `{ url }` for remote HTTPS URLs if canvas export hits CORS.
+ * Downscale and JPEG-compress an image in the browser.
+ * - Cloudflare FLUX.2 requires every input reference image to be <= 512px.
+ * - Gemini Nano Banana accepts up to 1280px cleanly within Vercel's 4.5 MB cap.
  */
 export async function prepareImageForCloud(
   source: string,
@@ -303,13 +382,14 @@ export async function prepareImageForCloud(
     }
   } catch {
     if (isRemoteHttps) {
-      // Let /api/cloud-compose fetch the public HTTPS URL server-side
       return { url: trimmed };
     }
     if (trimmed.startsWith("data:image/")) {
       return { dataUrl: trimmed };
     }
-    throw new Error("Could not prepare one of your reference photos for Cloud AI.");
+    throw new Error(
+      "Could not prepare one of your reference photos for Cloud AI.",
+    );
   }
 }
 
@@ -356,20 +436,33 @@ export async function runCloudComposeRequest(opts: {
   imageSize: CloudImageSize;
   imageSources: string[];
   byokApiKey?: string;
+  cfAccountId?: string;
+  cfApiToken?: string;
   signal?: AbortSignal;
 }): Promise<CloudComposeResult> {
-  const count = opts.imageSources.length;
-  const maxEdge = count >= 4 ? 1024 : 1280;
-  const quality = count >= 4 ? 0.82 : 0.85;
+  const isCf = isCloudflareModel(opts.model);
+  const sources = isCf ? opts.imageSources.slice(0, 4) : opts.imageSources;
+  const count = sources.length;
+
+  // Cloudflare FLUX.2 strictly requires every reference image to be <= 512x512px
+  const maxEdge = isCf ? 512 : count >= 4 ? 1024 : 1280;
+  const quality = isCf ? 0.88 : count >= 4 ? 0.82 : 0.85;
 
   const preparedImages = await Promise.all(
-    opts.imageSources.map((src) => prepareImageForCloud(src, maxEdge, quality)),
+    sources.map((src) => prepareImageForCloud(src, maxEdge, quality)),
   );
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
-  if (opts.byokApiKey?.trim()) {
+  if (isCf) {
+    if (opts.cfAccountId?.trim()) {
+      headers["x-cf-account-id"] = opts.cfAccountId.trim();
+    }
+    if (opts.cfApiToken?.trim()) {
+      headers["x-cf-api-token"] = opts.cfApiToken.trim();
+    }
+  } else if (opts.byokApiKey?.trim()) {
     headers["x-gemini-api-key"] = opts.byokApiKey.trim();
   }
 
@@ -404,9 +497,9 @@ export async function runCloudComposeRequest(opts: {
 
   return {
     imageDataUrl: payload.imageDataUrl,
-    mimeType: payload.mimeType || "image/png",
+    mimeType: payload.mimeType || "image/jpeg",
     model: payload.model || opts.model,
-    provider: payload.provider || "vercel-ai-gateway",
+    provider: payload.provider || (isCf ? "cloudflare-byok" : "vercel-ai-gateway"),
     elapsedMs: payload.elapsedMs || 0,
     interactionId: payload.interactionId,
   };

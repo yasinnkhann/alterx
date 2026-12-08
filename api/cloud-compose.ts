@@ -2,7 +2,11 @@ import { GoogleGenAI } from "@google/genai";
 import { metric } from "@vercel/functions";
 import { generateText } from "ai";
 
-type CloudModelId = "gemini-nano-banana-2.1" | "gemini-3-pro-image";
+type CloudModelId =
+  | "cf-flux-2-dev"
+  | "cf-flux-2-klein-9b"
+  | "gemini-nano-banana-2.1"
+  | "gemini-3-pro-image";
 type CloudAspectRatio = "auto" | "4:3" | "16:9" | "1:1" | "3:4" | "9:16";
 type CloudImageSize = "1K" | "2K";
 
@@ -24,7 +28,25 @@ interface ResolvedImage {
   mimeType: "image/jpeg" | "image/png" | "image/webp";
 }
 
+const CLOUDFLARE_MODEL_MAP: Record<
+  "cf-flux-2-dev" | "cf-flux-2-klein-9b",
+  { cfModel: string; steps?: number; maxInputImages: number }
+> = {
+  "cf-flux-2-dev": {
+    cfModel: "@cf/black-forest-labs/flux-2-dev",
+    steps: 20,
+    maxInputImages: 4,
+  },
+  "cf-flux-2-klein-9b": {
+    cfModel: "@cf/black-forest-labs/flux-2-klein-9b",
+    // Distilled Klein 9B uses fixed 4 steps — passing steps throws an error on Cloudflare
+    maxInputImages: 4,
+  },
+};
+
 const ALLOWED_MODELS = new Set<CloudModelId>([
+  "cf-flux-2-dev",
+  "cf-flux-2-klein-9b",
   "gemini-nano-banana-2.1",
   "gemini-3-pro-image",
 ]);
@@ -43,6 +65,13 @@ const ALLOWED_IMAGE_SIZES = new Set<CloudImageSize>(["1K", "2K"]);
 const MAX_IMAGES = 6;
 const MAX_REMOTE_IMAGE_BYTES = 8 * 1024 * 1024;
 const DATA_URL_RE = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i;
+const SAFE_CF_ACCOUNT_RE = /^[a-fA-F0-9]{16,64}$/;
+
+function isCloudflareModel(
+  model: CloudModelId,
+): model is "cf-flux-2-dev" | "cf-flux-2-klein-9b" {
+  return model === "cf-flux-2-dev" || model === "cf-flux-2-klein-9b";
+}
 
 function normalizeMimeType(
   raw: string | null | undefined,
@@ -51,6 +80,34 @@ function normalizeMimeType(
   if (clean === "image/png") return "image/png";
   if (clean === "image/webp") return "image/webp";
   return "image/jpeg";
+}
+
+function sniffBase64Mime(base64: string): "image/jpeg" | "image/png" | "image/webp" {
+  if (base64.startsWith("iVBORw0KGgo")) return "image/png";
+  if (base64.startsWith("UklGR")) return "image/webp";
+  return "image/jpeg";
+}
+
+function computeCloudflareDimensions(
+  aspectRatio: CloudAspectRatio,
+  isMultiPhoto: boolean,
+): { width: number; height: number } {
+  switch (aspectRatio) {
+    case "4:3":
+      return { width: 1024, height: 768 };
+    case "16:9":
+      return { width: 1024, height: 576 };
+    case "1:1":
+      return { width: 1024, height: 1024 };
+    case "3:4":
+      return { width: 768, height: 1024 };
+    case "9:16":
+      return { width: 576, height: 1024 };
+    default:
+      return isMultiPhoto
+        ? { width: 1024, height: 768 }
+        : { width: 1024, height: 1024 };
+  }
 }
 
 function isSafeRemoteUrl(rawUrl: string): boolean {
@@ -128,21 +185,28 @@ async function resolveImageInput(
 }
 
 function detectServerAuth(request: Request) {
+  const hasCloudflareServer = Boolean(
+    process.env.CLOUDFLARE_ACCOUNT_ID?.trim() &&
+      process.env.CLOUDFLARE_API_TOKEN?.trim(),
+  );
   const hasDirectGeminiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
   const hasGatewayAuth = Boolean(
     process.env.AI_GATEWAY_API_KEY?.trim() ||
       process.env.VERCEL_OIDC_TOKEN?.trim() ||
       request.headers.get("x-vercel-oidc-token")?.trim(),
   );
-  const defaultProvider = hasDirectGeminiKey
-    ? "gemini-direct"
-    : hasGatewayAuth
-      ? "vercel-ai-gateway"
-      : null;
+  const defaultProvider = hasCloudflareServer
+    ? "cloudflare-server"
+    : hasDirectGeminiKey
+      ? "gemini-direct"
+      : hasGatewayAuth
+        ? "vercel-ai-gateway"
+        : null;
 
   return {
     serverConfigured: Boolean(defaultProvider),
     defaultProvider,
+    hasCloudflareServer,
     hasGatewayAuth,
     hasDirectGeminiKey,
   };
@@ -162,13 +226,15 @@ function classifyError(err: unknown): {
     lower.includes("api key not valid") ||
     lower.includes("unauthorized") ||
     lower.includes("unauthenticated") ||
-    lower.includes("invalid api key")
+    lower.includes("invalid api key") ||
+    lower.includes("authentication error") ||
+    lower.includes("invalid access token")
   ) {
     return {
       status: 401,
       code: "INVALID_API_KEY",
       message:
-        "Authentication failed. Check your Gemini API key or Vercel AI Gateway credentials.",
+        "Authentication failed. Double-check your API key / token and Account ID.",
     };
   }
   if (
@@ -180,7 +246,7 @@ function classifyError(err: unknown): {
       status: 403,
       code: "VERIFICATION_REQUIRED",
       message:
-        "Vercel AI Gateway needs a verified payment method on file to unlock Gateway credits — or paste your own Google AI Studio Gemini API key in Cloud AI Settings.",
+        "Vercel AI Gateway needs a verified payment method on file — switch to Free Cloudflare FLUX.2 (no card required) or use a billed Gemini key.",
     };
   }
   if (
@@ -194,7 +260,7 @@ function classifyError(err: unknown): {
       status: 402,
       code: "INSUFFICIENT_CREDITS",
       message:
-        "Vercel AI Gateway credits are empty. Top up Gateway credits on Vercel or paste your own Google AI Studio Gemini API key in Cloud AI Settings.",
+        "Credits are empty on this provider. Switch to Free Cloudflare FLUX.2 (10,000 Neurons/day, no card) or top up credits.",
     };
   }
   if (
@@ -206,7 +272,19 @@ function classifyError(err: unknown): {
       status: 402,
       code: "FREE_TIER_NO_IMAGE_QUOTA",
       message:
-        "Your Google AI Studio key is on the Free Tier, which has 0 quota for Gemini Nano Banana image generation. Enable Pay-as-you-go billing in Google AI Studio (~$0.03/image) or add credits in Vercel AI Gateway.",
+        "Your Google AI Studio key is on the Free Tier (0 quota for Nano Banana). Switch to Free Cloudflare FLUX.2 (no card required) or enable Pay-as-you-go billing on AI Studio.",
+    };
+  }
+  if (
+    lower.includes("daily free allocation") ||
+    lower.includes("neuron") ||
+    lower.includes("10,000")
+  ) {
+    return {
+      status: 429,
+      code: "CF_DAILY_LIMIT",
+      message:
+        "You reached Cloudflare's free daily 10,000-Neuron limit (resets at 00:00 UTC). Switch to Local Mac AI ($0 unlimited) in the meantime!",
     };
   }
   if (
@@ -226,7 +304,8 @@ function classifyError(err: unknown): {
   if (
     lower.includes("safety") ||
     lower.includes("prohibited") ||
-    lower.includes("blocked")
+    lower.includes("blocked") ||
+    lower.includes("nsfw")
   ) {
     return {
       status: 422,
@@ -251,16 +330,34 @@ export async function GET(request: Request): Promise<Response> {
       ...auth,
       models: [
         {
+          id: "cf-flux-2-dev",
+          name: "FLUX.2 [dev] 32B",
+          provider: "cloudflare",
+          freeNoCard: true,
+          description: "Free 32B multi-photo realism via Cloudflare Workers AI (no card, ~2-4/day)",
+        },
+        {
+          id: "cf-flux-2-klein-9b",
+          name: "FLUX.2 Klein 9B",
+          provider: "cloudflare",
+          freeNoCard: true,
+          description: "Fast free 9B multi-photo via Cloudflare Workers AI (no card, ~5-6/day)",
+        },
+        {
           id: "gemini-nano-banana-2.1",
           name: "Nano Banana 2.1",
+          provider: "google",
+          freeNoCard: false,
           gatewayId: "google/gemini-nano-banana-2.1",
-          description: "Fast frontier multi-photo realism (~6s)",
+          description: "Fast frontier multi-photo realism (~6s, paid tier)",
         },
         {
           id: "gemini-3-pro-image",
           name: "Nano Banana Pro",
+          provider: "google",
+          freeNoCard: false,
           gatewayId: "google/gemini-3-pro-image",
-          description: "Highest fidelity for complex poses & lighting (~12s)",
+          description: "Highest fidelity for complex poses & lighting (~12s, paid tier)",
         },
       ],
     },
@@ -274,9 +371,14 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function POST(request: Request): Promise<Response> {
   const startedAt = performance.now();
-  let model: CloudModelId = "gemini-nano-banana-2.1";
-  let provider: "gemini-byok" | "gemini-direct" | "vercel-ai-gateway" | "none" =
-    "none";
+  let model: CloudModelId = "cf-flux-2-dev";
+  let provider:
+    | "cloudflare-byok"
+    | "cloudflare-server"
+    | "gemini-byok"
+    | "gemini-direct"
+    | "vercel-ai-gateway"
+    | "none" = "none";
 
   try {
     let body: CloudComposeBody;
@@ -336,10 +438,149 @@ export async function POST(request: Request): Promise<Response> {
 
     const resolvedImages = await Promise.all(rawImages.map(resolveImageInput));
 
-    // Determine authentication path:
-    // 1. Optional user-supplied BYOK key via x-gemini-api-key header (never logged)
-    // 2. Server GEMINI_API_KEY env var (direct @google/genai Interactions API)
-    // 3. Server Vercel AI Gateway (OIDC token on Vercel or AI_GATEWAY_API_KEY)
+    // =========================================================================
+    // PATH A: CLOUDFLARE WORKERS AI (FREE 10,000 NEURONS/DAY · NO CREDIT CARD)
+    // =========================================================================
+    if (isCloudflareModel(model)) {
+      const byokAccountId = request.headers.get("x-cf-account-id")?.trim() || "";
+      const byokToken = request.headers.get("x-cf-api-token")?.trim() || "";
+      const serverAccountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || "";
+      const serverToken = process.env.CLOUDFLARE_API_TOKEN?.trim() || "";
+
+      const accountId = byokAccountId || serverAccountId;
+      const apiToken = byokToken || serverToken;
+
+      if (!accountId || !apiToken) {
+        return Response.json(
+          {
+            error:
+              "Enter your free Cloudflare Account ID and Workers AI API Token (no credit card required — 10,000 free Neurons/day).",
+            code: "MISSING_CF_CREDENTIALS",
+          },
+          { status: 401 },
+        );
+      }
+
+      if (!SAFE_CF_ACCOUNT_RE.test(accountId)) {
+        return Response.json(
+          {
+            error:
+              "Cloudflare Account ID looks invalid — it should be a 32-character hex ID from your Cloudflare dashboard.",
+            code: "INVALID_API_KEY",
+          },
+          { status: 400 },
+        );
+      }
+
+      provider = byokToken ? "cloudflare-byok" : "cloudflare-server";
+      const spec = CLOUDFLARE_MODEL_MAP[model];
+      const cfImages = resolvedImages.slice(0, spec.maxInputImages);
+      const dims = computeCloudflareDimensions(aspectRatio, cfImages.length > 1);
+
+      const form = new FormData();
+      form.append("prompt", prompt);
+      form.append("width", String(dims.width));
+      form.append("height", String(dims.height));
+      if (spec.steps) {
+        form.append("steps", String(spec.steps));
+      }
+
+      cfImages.forEach((img, idx) => {
+        const bytes = Buffer.from(img.base64, "base64");
+        const ext =
+          img.mimeType === "image/png"
+            ? "png"
+            : img.mimeType === "image/webp"
+              ? "webp"
+              : "jpg";
+        const blob = new Blob([bytes], { type: img.mimeType });
+        form.append(`input_image_${idx}`, blob, `ref_${idx}.${ext}`);
+      });
+
+      const cfUrl = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${spec.cfModel}`;
+      const cfRes = await fetch(cfUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiToken}`,
+        },
+        body: form,
+      });
+
+      const respContentType = (cfRes.headers.get("content-type") || "").toLowerCase();
+
+      if (!cfRes.ok) {
+        let cfErrMsg = `Cloudflare Workers AI returned HTTP ${cfRes.status}.`;
+        try {
+          if (respContentType.includes("application/json")) {
+            const errJson = (await cfRes.json()) as {
+              errors?: Array<{ message?: string; code?: number }>;
+              messages?: Array<{ message?: string }>;
+            };
+            const firstErr =
+              errJson.errors?.[0]?.message || errJson.messages?.[0]?.message;
+            if (firstErr) {
+              cfErrMsg = `Cloudflare (${cfRes.status}): ${firstErr}`;
+            }
+          } else {
+            const txt = (await cfRes.text()).trim();
+            if (txt) cfErrMsg = `Cloudflare (${cfRes.status}): ${txt.slice(0, 260)}`;
+          }
+        } catch {
+          // keep default message
+        }
+        throw new Error(cfErrMsg);
+      }
+
+      let outBase64 = "";
+      let outMime: "image/jpeg" | "image/png" | "image/webp" = "image/jpeg";
+
+      if (respContentType.startsWith("image/")) {
+        const arr = await cfRes.arrayBuffer();
+        outBase64 = Buffer.from(arr).toString("base64");
+        outMime = normalizeMimeType(respContentType);
+      } else {
+        const cfJson = (await cfRes.json()) as {
+          success?: boolean;
+          result?: { image?: string };
+          image?: string;
+          errors?: Array<{ message?: string }>;
+        };
+        const rawB64 = cfJson.result?.image || cfJson.image || "";
+        if (!rawB64) {
+          const msg =
+            cfJson.errors?.[0]?.message ||
+            "Cloudflare Workers AI did not return an image.";
+          throw new Error(msg);
+        }
+        outBase64 = rawB64.includes(",") ? rawB64.split(",")[1] : rawB64;
+        outMime = sniffBase64Mime(outBase64);
+      }
+
+      const elapsedMs = Math.round(performance.now() - startedAt);
+      metric("cloud_compose.requests", 1, {
+        outcome: "success",
+        provider,
+        model,
+      });
+      metric("cloud_compose.duration_ms", elapsedMs, {
+        outcome: "success",
+        provider,
+        model,
+      });
+
+      return Response.json({
+        ok: true,
+        imageDataUrl: `data:${outMime};base64,${outBase64}`,
+        mimeType: outMime,
+        model,
+        provider,
+        elapsedMs,
+      });
+    }
+
+    // =========================================================================
+    // PATH B: GOOGLE GEMINI NANO BANANA (DIRECT INTERACTIONS API OR AI GATEWAY)
+    // =========================================================================
     const byokKey = request.headers.get("x-gemini-api-key")?.trim() || "";
     const serverGeminiKey = process.env.GEMINI_API_KEY?.trim() || "";
     const auth = detectServerAuth(request);
@@ -506,7 +747,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json(
       {
         error:
-          "Cloud AI needs either Vercel AI Gateway auth or a Google AI Studio API key. Add your Gemini API key in Cloud AI Settings or configure GEMINI_API_KEY on Vercel.",
+          "Cloud AI needs either a free Cloudflare Workers AI token (no credit card), Vercel AI Gateway credits, or a billed Google AI Studio API key.",
         code: "MISSING_API_KEY",
       },
       { status: 401 },

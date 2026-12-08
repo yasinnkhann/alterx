@@ -42,6 +42,7 @@ import {
   defaultSubjectLabel,
   getPresetsForGrouping,
   groupCastSubjects,
+  isQwenLocalModel,
   labelToTag,
   LOCAL_ASPECT_RATIO_OPTIONS,
   looksLikeRefinementPrompt,
@@ -54,6 +55,7 @@ import {
 import {
   formatCloudModelLabel,
   formatCloudProviderLabel,
+  isCloudflareModel,
 } from "../lib/cloud-compose";
 import { cn } from "../lib/utils";
 import {
@@ -142,6 +144,10 @@ interface PhotoStudioProps {
   cloudAiByokKey: string;
   onSaveCloudAiByokKey: (key: string) => void;
   onClearCloudAiByokKey: () => void;
+  cloudAiCfAccountId: string;
+  cloudAiCfApiToken: string;
+  onSaveCloudAiCfCredentials: (accountId: string, apiToken: string) => void;
+  onClearCloudAiCfCredentials: () => void;
   cloudAiJob: CloudAiJobState | null;
   cloudAiLastProvider: CloudAiProvider | null;
   onRunCloudAiPrompt: (
@@ -258,12 +264,21 @@ interface PhotoStudioProps {
 const LOCAL_STYLE_OPTIONS: Array<{ id: LocalStyleMode; label: string }> = [
   { id: "", label: "Natural" },
   { id: "candid", label: "Raw Camera" },
+  { id: "couple", label: "Couple Realism" },
   { id: "identity", label: "Identity Lock" },
   { id: "portrait", label: "Portrait Pro" },
   { id: "cinematic", label: "Cinematic 35mm" },
   { id: "storyboard", label: "Storyboard" },
   { id: "illustration", label: "Illustration" },
 ];
+
+const LOCAL_MODEL_LABELS: Record<LocalModelId, string> = {
+  "flux3-image-klein": "FLUX.3 Klein",
+  "qwen-2.1": "Qwen 2.1 Base",
+  "qwen-2.1-turbo": "Qwen 2.1 Turbo",
+  "flux2-klein-9b": "FLUX.2 Klein 9B",
+  "flux2-klein-4b": "FLUX.2 Klein 4B",
+};
 
 const QUICK_NEGATIVE_PRESETS = [
   "distorted hands, extra fingers, blurry face, plastic skin, watermark",
@@ -312,6 +327,10 @@ export function PhotoStudio({
   cloudAiByokKey,
   onSaveCloudAiByokKey,
   onClearCloudAiByokKey,
+  cloudAiCfAccountId,
+  cloudAiCfApiToken,
+  onSaveCloudAiCfCredentials,
+  onClearCloudAiCfCredentials,
   cloudAiJob,
   cloudAiLastProvider,
   onRunCloudAiPrompt,
@@ -431,6 +450,9 @@ export function PhotoStudio({
   const [showProControls, setShowProControls] = useState(false);
   const [showCloudKeyPanel, setShowCloudKeyPanel] = useState(false);
   const [draftGeminiKey, setDraftGeminiKey] = useState("");
+  const [draftCfAccountId, setDraftCfAccountId] = useState(cloudAiCfAccountId);
+  const [draftCfApiToken, setDraftCfApiToken] = useState("");
+  const [copiedHfCmd, setCopiedHfCmd] = useState(false);
   const refFileInputRef = useRef<HTMLInputElement | null>(null);
   const localPromptInputRef = useRef<HTMLInputElement | null>(null);
   const [cloudTool, setCloudTool] = useState<CloudToolMode>("smart");
@@ -452,16 +474,39 @@ export function PhotoStudio({
   const isCloudAiGenerating = cloudAiJob?.status === "running";
   const isAnyGenerativeRunning = isLocalGenerating || isCloudAiGenerating;
   const isGenerativeEngine = engine === "local" || engine === "cloud_ai";
-  const cloudAiReady = Boolean(
-    cloudAiStatus?.serverConfigured || cloudAiByokKey.trim(),
+  const isSelectedCfModel = isCloudflareModel(cloudAiModel);
+  const hasCfCreds = Boolean(
+    cloudAiStatus?.hasCloudflareServer ||
+      (cloudAiCfAccountId.trim() && cloudAiCfApiToken.trim()),
   );
-  const activeCloudProviderLabel = cloudAiByokKey.trim()
-    ? "Direct Gemini (Your Key)"
-    : cloudAiStatus?.defaultProvider === "gemini-direct"
-      ? "Direct Gemini API"
-      : cloudAiStatus?.defaultProvider === "vercel-ai-gateway"
-        ? "Vercel AI Gateway"
-        : "API Key Needed";
+  const hasGeminiCreds = Boolean(
+    cloudAiByokKey.trim() ||
+      cloudAiStatus?.hasDirectGeminiKey ||
+      cloudAiStatus?.hasGatewayAuth,
+  );
+  const cloudAiReady = isSelectedCfModel ? hasCfCreds : hasGeminiCreds;
+  const activeCloudProviderLabel = isSelectedCfModel
+    ? cloudAiCfAccountId.trim() && cloudAiCfApiToken.trim()
+      ? "Cloudflare Free · Ready"
+      : cloudAiStatus?.hasCloudflareServer
+        ? "Cloudflare Free · Server"
+        : "Free CF Token Needed (No Card)"
+    : cloudAiByokKey.trim()
+      ? "Direct Gemini (Your Key)"
+      : cloudAiStatus?.defaultProvider === "gemini-direct"
+        ? "Direct Gemini API"
+        : cloudAiStatus?.defaultProvider === "vercel-ai-gateway"
+          ? "Vercel AI Gateway"
+          : "API Key Needed";
+  const qwenLocalSelected = isQwenLocalModel(localModel);
+  const selectedLocalModelInfo = localHealth?.models?.find(
+    (m) => m.id === localModel,
+  );
+  const selectedLocalNeedsHfUnlock = Boolean(
+    selectedLocalModelInfo?.gated &&
+      !selectedLocalModelInfo?.cached &&
+      !localHealth?.hfLoggedIn,
+  );
   const isMultiPhotoMode = localReferenceImages.length > 0;
   const isMultiAnglePack =
     localCastGrouping === "same_couple" || localCastGrouping === "same_person";
@@ -618,6 +663,23 @@ export function PhotoStudio({
     setShowCloudKeyPanel(false);
   };
 
+  const handleSaveCfCreds = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanId = (draftCfAccountId || cloudAiCfAccountId).trim();
+    const cleanToken = (draftCfApiToken || cloudAiCfApiToken).trim();
+    if (!cleanId || !cleanToken) return;
+    onSaveCloudAiCfCredentials(cleanId, cleanToken);
+    setDraftCfAccountId(cleanId);
+    setDraftCfApiToken("");
+    setShowCloudKeyPanel(false);
+  };
+
+  const handleCopyHfLoginCmd = async () => {
+    await navigator.clipboard.writeText("hf auth login");
+    setCopiedHfCmd(true);
+    setTimeout(() => setCopiedHfCmd(false), 2000);
+  };
+
   const handleCopyLocalCmd = async () => {
     await navigator.clipboard.writeText("git clone https://github.com/yasinnkhann/alterx.git && cd alterx && npm run local-ai");
     setCopiedCmd(true);
@@ -672,12 +734,12 @@ export function PhotoStudio({
     chainLocalEdits && localResultUrl ? localResultUrl : originalPreviewUrl;
 
   const activeProCount =
-    (localStrength < 0.99 ? 1 : 0) +
+    (qwenLocalSelected && localStrength < 0.99 ? 1 : 0) +
     (localSeedLocked || localSeed.trim() ? 1 : 0) +
     (localNegativePrompt.trim() ? 1 : 0) +
     (localLoraPath.trim() ? 1 : 0) +
-    (localAutoMask.trim() && !localMaskDataUrl ? 1 : 0) +
-    (localModel === "qwen-2.1-turbo" && localVerify ? 1 : 0);
+    (qwenLocalSelected && localAutoMask.trim() && !localMaskDataUrl ? 1 : 0) +
+    (qwenLocalSelected && localVerify ? 1 : 0);
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-6 pb-16 animate-studio-enter">
@@ -709,10 +771,10 @@ export function PhotoStudio({
                 ? "bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-md shadow-indigo-600/30"
                 : "text-white/70 hover:text-white hover:bg-white/5",
             )}
-            title="Frontier cloud image realism & multi-photo composer powered by Gemini Nano Banana 2.1 / Pro"
+            title="Cloud multi-photo AI: Free Cloudflare FLUX.2 (32B & 9B, no card) + Gemini Nano Banana"
           >
             <Cloud className="h-3.5 w-3.5" />
-            <span>Cloud AI (Nano Banana)</span>
+            <span>Cloud AI</span>
             {cloudAiReady && (
               <span
                 className="h-2 w-2 rounded-full bg-emerald-300"
@@ -1032,6 +1094,35 @@ export function PhotoStudio({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {(cloudAiJob.errorCode === "FREE_TIER_NO_IMAGE_QUOTA" ||
+                    cloudAiJob.errorCode === "INSUFFICIENT_CREDITS" ||
+                    cloudAiJob.errorCode === "VERIFICATION_REQUIRED") &&
+                    !isSelectedCfModel && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onCloudAiModelChange("cf-flux-2-dev");
+                          if (!hasCfCreds) setShowCloudKeyPanel(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                      >
+                        Switch to Free Cloudflare 32B
+                      </button>
+                    )}
+                  {(cloudAiJob.errorCode === "MISSING_CF_CREDENTIALS" ||
+                    cloudAiJob.errorCode === "MISSING_API_KEY" ||
+                    cloudAiJob.errorCode === "INVALID_API_KEY") && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCloudKeyPanel(true)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-violet-500 cursor-pointer"
+                    >
+                      <KeyRound className="h-3 w-3" />
+                      {isSelectedCfModel
+                        ? "Set Free Cloudflare Key"
+                        : "Set Gemini API Key"}
+                    </button>
+                  )}
                   {cloudAiJob.errorCode === "FREE_TIER_NO_IMAGE_QUOTA" && (
                     <a
                       href="https://aistudio.google.com/api-keys"
@@ -1039,43 +1130,16 @@ export function PhotoStudio({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 rounded-lg border border-amber-400/45 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 transition"
                     >
-                      Enable AI Studio Billing
+                      AI Studio Billing
                       <ExternalLink className="h-3 w-3" />
                     </a>
-                  )}
-                  {(cloudAiJob.errorCode === "INSUFFICIENT_CREDITS" ||
-                    cloudAiJob.errorCode === "VERIFICATION_REQUIRED" ||
-                    cloudAiJob.errorCode === "FREE_TIER_NO_IMAGE_QUOTA") && (
-                    <a
-                      href="https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway&title=AI+Gateway"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 transition"
-                    >
-                      Vercel AI Gateway
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
-                  {(cloudAiJob.errorCode === "MISSING_API_KEY" ||
-                    cloudAiJob.errorCode === "INVALID_API_KEY" ||
-                    cloudAiJob.errorCode === "INSUFFICIENT_CREDITS" ||
-                    cloudAiJob.errorCode === "VERIFICATION_REQUIRED" ||
-                    cloudAiJob.errorCode === "FREE_TIER_NO_IMAGE_QUOTA") && (
-                    <button
-                      type="button"
-                      onClick={() => setShowCloudKeyPanel(true)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-violet-500 cursor-pointer"
-                    >
-                      <KeyRound className="h-3 w-3" />
-                      Set Gemini API Key
-                    </button>
                   )}
                   <button
                     type="button"
                     onClick={() => onEngineChange("local")}
                     className="rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/20 cursor-pointer"
                   >
-                    Use Local Mac AI
+                    Use Local Mac AI ($0)
                   </button>
                 </div>
               </div>
@@ -1549,7 +1613,7 @@ export function PhotoStudio({
           {/* FLOATING PROMPT COMMAND BAR */}
           <div className="glass-card border border-indigo-500/25 bg-white/[0.04] p-4 sm:p-5">
             {engine === "cloud_ai" ? (
-              /* === CLOUD MULTI-PHOTO AI PROMPT BAR (GEMINI NANO BANANA 2.1 / PRO) === */
+              /* === CLOUD MULTI-PHOTO AI PROMPT BAR (FREE CLOUDFLARE FLUX.2 & GEMINI NANO BANANA) === */
               <form onSubmit={handleCloudAiSubmit} className="space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
@@ -1561,7 +1625,9 @@ export function PhotoStudio({
                       className={cn(
                         "rounded-full px-2 py-0.5 text-[10px] font-medium border",
                         cloudAiReady
-                          ? "bg-violet-500/15 text-violet-200 border-violet-400/30"
+                          ? isSelectedCfModel
+                            ? "bg-emerald-500/15 text-emerald-200 border-emerald-400/30"
+                            : "bg-violet-500/15 text-violet-200 border-violet-400/30"
                           : "bg-amber-500/15 text-amber-200 border-amber-400/30",
                       )}
                     >
@@ -1572,19 +1638,56 @@ export function PhotoStudio({
                       onClick={() => setShowCloudKeyPanel((v) => !v)}
                       className={cn(
                         "inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-medium border transition cursor-pointer",
-                        showCloudKeyPanel || cloudAiByokKey
+                        showCloudKeyPanel ||
+                          (isSelectedCfModel ? hasCfCreds : Boolean(cloudAiByokKey))
                           ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
                           : "border-white/10 bg-white/5 text-white/60 hover:text-white",
                       )}
-                      title="Optionally use your own Google AI Studio Gemini API key"
+                      title={
+                        isSelectedCfModel
+                          ? "Configure your free Cloudflare Account ID & Workers AI token (no credit card)"
+                          : "Optionally use your own Google AI Studio Gemini API key"
+                      }
                     >
                       <KeyRound className="h-3 w-3" />
-                      {cloudAiByokKey ? "Custom Key Active" : "API Key"}
+                      {isSelectedCfModel
+                        ? hasCfCreds
+                          ? "CF Token Saved"
+                          : "Free CF Setup"
+                        : cloudAiByokKey
+                          ? "Gemini Key Saved"
+                          : "Gemini Key"}
                     </button>
                   </div>
 
-                  {/* Cloud Model Selector */}
+                  {/* Cloud Model Selector: Free Cloudflare (No Card) + Paid Nano Banana */}
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onCloudAiModelChange("cf-flux-2-dev")}
+                      className={cn(
+                        "rounded-lg px-2.5 py-1 text-[11px] font-medium transition cursor-pointer border",
+                        cloudAiModel === "cf-flux-2-dev"
+                          ? "border-emerald-400 bg-emerald-600/30 text-emerald-100"
+                          : "border-white/10 bg-white/5 text-white/65 hover:text-white",
+                      )}
+                      title="Full 32B FLUX.2 [dev] via Cloudflare Workers AI — FREE 10,000 Neurons/day, NO credit card required (up to 4 photos)"
+                    >
+                      🆓 FLUX.2 32B (Free CF)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onCloudAiModelChange("cf-flux-2-klein-9b")}
+                      className={cn(
+                        "rounded-lg px-2.5 py-1 text-[11px] font-medium transition cursor-pointer border",
+                        cloudAiModel === "cf-flux-2-klein-9b"
+                          ? "border-teal-400 bg-teal-600/30 text-teal-100"
+                          : "border-white/10 bg-white/5 text-white/65 hover:text-white",
+                      )}
+                      title="Fast 9B FLUX.2 Klein via Cloudflare Workers AI — FREE 10,000 Neurons/day, NO credit card required (~5-6 scenes/day, up to 4 photos)"
+                    >
+                      🆓 FLUX.2 9B (CF Fast)
+                    </button>
                     <button
                       type="button"
                       onClick={() =>
@@ -1596,9 +1699,9 @@ export function PhotoStudio({
                           ? "border-violet-400 bg-violet-600/30 text-violet-100"
                           : "border-white/10 bg-white/5 text-white/60 hover:text-white",
                       )}
-                      title="Fast frontier multi-photo realism (~6s)"
+                      title="Gemini Nano Banana 2.1 (~6s, requires paid Google AI Studio key or Vercel AI Gateway credits)"
                     >
-                      🍌 Nano Banana 2.1 (Fast)
+                      🍌 Nano Banana 2.1
                     </button>
                     <button
                       type="button"
@@ -1611,80 +1714,180 @@ export function PhotoStudio({
                           ? "border-amber-400 bg-amber-500/25 text-amber-100"
                           : "border-white/10 bg-white/5 text-white/60 hover:text-white",
                       )}
-                      title="Maximum fidelity & reasoning for complex poses, hands, and lighting (~12s)"
+                      title="Gemini Nano Banana Pro (max realism, requires paid Google AI Studio key or Vercel AI Gateway credits)"
                     >
-                      ✨ Nano Banana Pro (Max Realism)
+                      ✨ Nano Banana Pro
                     </button>
                   </div>
                 </div>
 
-                {/* Optional BYOK Gemini API Key Panel */}
-                {(showCloudKeyPanel || (!cloudAiReady && cloudAiStatus !== null)) && (
-                  <div className="rounded-xl border border-violet-500/30 bg-black/45 p-3 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
-                        <KeyRound className="h-3.5 w-3.5 text-amber-300" />
-                        <span>Google Gemini API Key (Optional BYOK)</span>
+                {/* Credentials Panel: Free Cloudflare Setup (No Card) OR Gemini BYOK */}
+                {isSelectedCfModel
+                  ? (showCloudKeyPanel || !hasCfCreds) && (
+                      <div className="rounded-xl border border-emerald-500/30 bg-black/45 p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                            <KeyRound className="h-3.5 w-3.5 text-emerald-300" />
+                            <span>
+                              Free Cloudflare Workers AI (No Credit Card · 10,000 Neurons/day)
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <a
+                              href="https://dash.cloudflare.com/"
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] text-emerald-300 hover:text-emerald-200 underline"
+                            >
+                              1. Account ID
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                            <a
+                              href="https://dash.cloudflare.com/profile/api-tokens"
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] text-emerald-300 hover:text-emerald-200 underline"
+                            >
+                              2. Create Workers AI Token
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-white/65 leading-relaxed">
+                          Sign up free with email only (no card). Copy your 32-char{" "}
+                          <strong className="text-white/90">Account ID</strong> from the dashboard sidebar, then click{" "}
+                          <strong className="text-white/90">Create Token → Workers AI</strong>. Stored only in your browser. Supports up to 4 reference photos (auto-sized to 512px).
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                          <input
+                            type="text"
+                            value={draftCfAccountId}
+                            onChange={(e) => setDraftCfAccountId(e.target.value)}
+                            placeholder="Cloudflare Account ID (32-char hex)"
+                            autoComplete="off"
+                            className="sm:col-span-5 rounded-lg border border-white/15 bg-black/60 px-3 py-1.5 text-xs text-white placeholder-white/35 focus:border-emerald-400 focus:outline-none font-mono"
+                          />
+                          <input
+                            type="password"
+                            value={draftCfApiToken}
+                            onChange={(e) => setDraftCfApiToken(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                handleSaveCfCreds(e);
+                              }
+                            }}
+                            placeholder={
+                              cloudAiCfApiToken
+                                ? "Token saved (paste new token to replace)"
+                                : "Workers AI API Token"
+                            }
+                            autoComplete="off"
+                            className="sm:col-span-4 rounded-lg border border-white/15 bg-black/60 px-3 py-1.5 text-xs text-white placeholder-white/35 focus:border-emerald-400 focus:outline-none font-mono"
+                          />
+                          <div className="sm:col-span-3 flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={
+                                !(draftCfAccountId || cloudAiCfAccountId).trim() ||
+                                !(draftCfApiToken || cloudAiCfApiToken).trim()
+                              }
+                              onClick={handleSaveCfCreds}
+                              className="flex-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-3 py-1.5 text-xs font-semibold text-white transition cursor-pointer"
+                            >
+                              Save Free Key
+                            </button>
+                            {(cloudAiCfAccountId || cloudAiCfApiToken) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClearCloudAiCfCredentials();
+                                  setDraftCfAccountId("");
+                                  setDraftCfApiToken("");
+                                }}
+                                className="rounded-lg border border-red-500/35 bg-red-500/15 hover:bg-red-500/25 px-2.5 py-1.5 text-xs font-medium text-red-200 transition cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <a
-                        href="https://aistudio.google.com/apikey"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] text-violet-300 hover:text-violet-200 underline"
-                      >
-                        Get key at Google AI Studio
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    </div>
-                    <p className="text-[11px] text-white/60 leading-relaxed">
-                      {cloudAiStatus?.serverConfigured
-                        ? "Server-side Vercel AI Gateway is already active — no key needed. Paste your own Gemini API key here only if you prefer direct Google AI Studio billing."
-                        : "Paste a Google AI Studio API key to generate directly via Gemini Nano Banana. Your key is stored only in this browser and sent securely per request."}
-                    </p>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="password"
-                        value={draftGeminiKey}
-                        onChange={(e) => setDraftGeminiKey(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            handleSaveByokKey(e);
-                          }
-                        }}
-                        placeholder={
-                          cloudAiByokKey
-                            ? "Custom key saved (paste a new key to replace)"
-                            : "Paste your Google AI Studio API key..."
-                        }
-                        autoComplete="off"
-                        className="flex-1 rounded-lg border border-white/15 bg-black/60 px-3 py-1.5 text-xs text-white placeholder-white/35 focus:border-violet-400 focus:outline-none font-mono"
-                      />
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={!draftGeminiKey.trim()}
-                          onClick={handleSaveByokKey}
-                          className="rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 px-3 py-1.5 text-xs font-semibold text-white transition cursor-pointer"
-                        >
-                          Save Key
-                        </button>
-                        {cloudAiByokKey && (
+                    )
+                  : (showCloudKeyPanel || (!cloudAiReady && cloudAiStatus !== null)) && (
+                      <div className="rounded-xl border border-violet-500/30 bg-black/45 p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                            <KeyRound className="h-3.5 w-3.5 text-amber-300" />
+                            <span>
+                              Google Gemini API Key (Paid Tier · ~$0.03/img)
+                            </span>
+                          </div>
+                          <a
+                            href="https://aistudio.google.com/apikey"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] text-violet-300 hover:text-violet-200 underline"
+                          >
+                            Google AI Studio Keys
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </div>
+                        <p className="text-[11px] text-white/60 leading-relaxed">
+                          Nano Banana requires Pay-as-you-go billing on Google AI Studio or Vercel AI Gateway credits. Want 100% free with no card? Click{" "}
                           <button
                             type="button"
-                            onClick={() => {
-                              onClearCloudAiByokKey();
-                              setDraftGeminiKey("");
-                            }}
-                            className="rounded-lg border border-red-500/35 bg-red-500/15 hover:bg-red-500/25 px-2.5 py-1.5 text-xs font-medium text-red-200 transition cursor-pointer"
+                            onClick={() => onCloudAiModelChange("cf-flux-2-dev")}
+                            className="text-emerald-300 underline hover:text-emerald-200 cursor-pointer"
                           >
-                            Clear
-                          </button>
-                        )}
+                            🆓 FLUX.2 32B (Free CF)
+                          </button>{" "}
+                          above.
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="password"
+                            value={draftGeminiKey}
+                            onChange={(e) => setDraftGeminiKey(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                handleSaveByokKey(e);
+                              }
+                            }}
+                            placeholder={
+                              cloudAiByokKey
+                                ? "Custom key saved (paste a new key to replace)"
+                                : "Paste your billed Google AI Studio API key..."
+                            }
+                            autoComplete="off"
+                            className="flex-1 rounded-lg border border-white/15 bg-black/60 px-3 py-1.5 text-xs text-white placeholder-white/35 focus:border-violet-400 focus:outline-none font-mono"
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!draftGeminiKey.trim()}
+                              onClick={handleSaveByokKey}
+                              className="rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 px-3 py-1.5 text-xs font-semibold text-white transition cursor-pointer"
+                            >
+                              Save Key
+                            </button>
+                            {cloudAiByokKey && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClearCloudAiByokKey();
+                                  setDraftGeminiKey("");
+                                }}
+                                className="rounded-lg border border-red-500/35 bg-red-500/15 hover:bg-red-500/25 px-2.5 py-1.5 text-xs font-medium text-red-200 transition cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                )}
+                    )}
 
                 {/* Quick Multi-Photo & Engine Action Strip */}
                 <div className="flex flex-wrap items-center gap-2">
@@ -1890,29 +2093,38 @@ export function PhotoStudio({
                 {/* Primary Controls Row: Resolution + Aspect Ratio + Alerts */}
                 <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 text-[11px] text-white/75 pt-0.5">
                   {/* Cloud Output Size */}
-                  <div className="flex items-center gap-1">
-                    <span className="text-white/45">Quality:</span>
-                    {(
-                      [
-                        { id: "1K", label: "1K (Fast)" },
-                        { id: "2K", label: "2K (Ultra)" },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => onCloudAiImageSizeChange(opt.id)}
-                        className={cn(
-                          "rounded px-2 py-0.5 transition cursor-pointer border",
-                          cloudAiImageSize === opt.id
-                            ? "border-violet-400 bg-violet-600/30 text-violet-100"
-                            : "border-white/10 bg-white/5 text-white/50 hover:text-white",
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
+                  {isSelectedCfModel ? (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-white/45">Output:</span>
+                      <span className="rounded px-2 py-0.5 border border-emerald-500/35 bg-emerald-500/15 text-emerald-200">
+                        1024px · Free Tier (max 4 refs)
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1">
+                      <span className="text-white/45">Quality:</span>
+                      {(
+                        [
+                          { id: "1K", label: "1K (Fast)" },
+                          { id: "2K", label: "2K (Ultra)" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onCloudAiImageSizeChange(opt.id)}
+                          className={cn(
+                            "rounded px-2 py-0.5 transition cursor-pointer border",
+                            cloudAiImageSize === opt.id
+                              ? "border-violet-400 bg-violet-600/30 text-violet-100"
+                              : "border-white/10 bg-white/5 text-white/50 hover:text-white",
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Output Aspect Ratio / Framing */}
                   <div className="flex items-center gap-1">
@@ -2091,34 +2303,119 @@ export function PhotoStudio({
                       </span>
                     </div>
 
-                    {/* Model Selector */}
+                    {/* Model Selector (5 Local Apple Silicon MLX Models — All $0 Unlimited) */}
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onLocalModelChange("flux2-klein-4b")}
-                        className={cn(
-                          "rounded-lg px-2.5 py-1 text-[11px] font-medium transition cursor-pointer border",
-                          localModel === "flux2-klein-4b"
-                            ? "border-emerald-500 bg-emerald-600/25 text-emerald-200"
-                            : "border-white/10 bg-white/5 text-white/60 hover:text-white",
-                        )}
-                      >
-                        ⚡ FLUX.2 Klein 4B (Fast)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onLocalModelChange("qwen-2.1-turbo")}
-                        className={cn(
-                          "rounded-lg px-2.5 py-1 text-[11px] font-medium transition cursor-pointer border",
-                          localModel === "qwen-2.1-turbo"
-                            ? "border-indigo-500 bg-indigo-600/25 text-indigo-200"
-                            : "border-white/10 bg-white/5 text-white/60 hover:text-white",
-                        )}
-                      >
-                        🎯 Qwen 2.1 Turbo (Max Accuracy)
-                      </button>
+                      {(
+                        [
+                          {
+                            id: "flux3-image-klein",
+                            label: "✨ FLUX.3 Klein (New)",
+                            activeClass:
+                              "border-amber-400 bg-amber-500/25 text-amber-100",
+                            hint: "Latest FLUX 3 (16 steps, 1-10 ref photos, ~5.3GB 4-bit — free HF license accept once)",
+                          },
+                          {
+                            id: "qwen-2.1",
+                            label: "🎯 Qwen 2.1 Base (Full CFG)",
+                            activeClass:
+                              "border-violet-400 bg-violet-600/30 text-violet-100",
+                            hint: "Undistilled 20-step Qwen 2.1 with real CFG & anti-plastic negative prompts — zero login needed",
+                          },
+                          {
+                            id: "qwen-2.1-turbo",
+                            label: "⚡ Qwen 2.1 Turbo",
+                            activeClass:
+                              "border-indigo-500 bg-indigo-600/25 text-indigo-200",
+                            hint: "Fast 8-step Qwen 2.1 Turbo (already cached)",
+                          },
+                          {
+                            id: "flux2-klein-9b",
+                            label: "🔥 FLUX.2 9B",
+                            activeClass:
+                              "border-cyan-400 bg-cyan-600/25 text-cyan-100",
+                            hint: "Larger 9B 4-step FLUX.2 (~7GB 4-bit — free HF license accept once)",
+                          },
+                          {
+                            id: "flux2-klein-4b",
+                            label: "⚡ FLUX.2 4B (Fastest)",
+                            activeClass:
+                              "border-emerald-500 bg-emerald-600/25 text-emerald-200",
+                            hint: "Fastest 4-step drafts (already cached)",
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const info = localHealth?.models?.find(
+                          (m) => m.id === opt.id,
+                        );
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            title={info?.description || opt.hint}
+                            onClick={() => onLocalModelChange(opt.id)}
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition cursor-pointer border",
+                              localModel === opt.id
+                                ? opt.activeClass
+                                : "border-white/10 bg-white/5 text-white/60 hover:text-white",
+                            )}
+                          >
+                            <span>{opt.label}</span>
+                            {info?.cached && (
+                              <span
+                                className="h-1.5 w-1.5 rounded-full bg-emerald-400"
+                                title="Already downloaded on your Mac"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
+
+                  {/* Friendly 1-time Free Hugging Face License Hint for Gated Local Models */}
+                  {selectedLocalNeedsHfUnlock && selectedLocalModelInfo?.hfRepo && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+                      <span className="leading-relaxed">
+                        <strong>{LOCAL_MODEL_LABELS[localModel]}</strong> is{" "}
+                        <strong>$0 free (no card)</strong>, but needs a 1-time Hugging Face license click:{" "}
+                        <a
+                          href={`https://huggingface.co/${selectedLocalModelInfo.hfRepo}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="underline text-amber-200 hover:text-white font-semibold"
+                        >
+                          1) Click Agree ↗
+                        </a>{" "}
+                        then run <code className="rounded bg-black/40 px-1.5 py-0.5 font-mono text-emerald-200">hf auth login</code> once. Or use{" "}
+                        <button
+                          type="button"
+                          onClick={() => onLocalModelChange("qwen-2.1")}
+                          className="underline text-violet-200 hover:text-white font-semibold cursor-pointer"
+                        >
+                          Qwen 2.1 Base (zero login)
+                        </button>
+                        .
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCopyHfLoginCmd}
+                        className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-black/40 px-2.5 py-1 text-[10px] font-semibold text-amber-100 hover:bg-black/60 cursor-pointer"
+                      >
+                        {copiedHfCmd ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-400" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            Copy hf auth login
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
 
                   {/* Photoshop-Level Tools Strip: Brush Mask + Multi-Photo Reference + Local Upscale/Cutout */}
                   <div className="flex flex-wrap items-center gap-2">
@@ -2168,10 +2465,10 @@ export function PhotoStudio({
                         type="button"
                         onClick={() => onEngineChange("cloud_ai")}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/35 bg-violet-500/15 px-3 py-1.5 text-[11px] font-semibold text-violet-100 hover:bg-violet-500/25 transition cursor-pointer"
-                        title="Keep your exact cast photos & prompt and switch to frontier Cloud AI (Gemini Nano Banana 2.1 / Pro) for photorealistic faces & poses"
+                        title="Keep your exact cast photos & prompt and try Free Cloudflare FLUX.2 32B or Gemini Nano Banana in the cloud"
                       >
                         <Cloud className="h-3.5 w-3.5 text-violet-300" />
-                        ✨ Try Cloud Nano Banana
+                        ☁️ Try Free Cloud 32B
                       </button>
                     )}
 
@@ -2528,8 +2825,8 @@ export function PhotoStudio({
                   {/* Collapsible Pro Controls: Strength, Seed Lock, Negative Prompt, Auto-Mask, Custom LoRA */}
                   {showProControls && (
                     <div className="rounded-xl border border-white/10 bg-black/35 p-3.5 space-y-3.5">
-                      {/* Edit Strength Slider (Qwen 2.1) */}
-                      {localModel === "qwen-2.1-turbo" && (
+                      {/* Edit Strength Slider (Qwen 2.1 Base & Turbo) */}
+                      {qwenLocalSelected && (
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between text-[11px]">
                             <span className="font-medium text-white/80">
@@ -2676,7 +2973,7 @@ export function PhotoStudio({
                           <span className="text-[11px] font-medium text-white/75">
                             Negative Prompt{" "}
                             <span className="text-[10px] text-white/40 font-normal">
-                              (CFG base models only; distilled Turbo &amp; FLUX.2 Klein ignore negative prompts)
+                              (Active on Qwen 2.1 Base — auto anti-plastic preset used if blank; ignored by distilled FLUX &amp; Turbo)
                             </span>
                           </span>
                           <div className="flex items-center gap-1">
@@ -2705,7 +3002,7 @@ export function PhotoStudio({
                       </div>
 
                       {/* Qwen 2.1 Quality & Verification Toggles */}
-                      {localModel === "qwen-2.1-turbo" && (
+                      {qwenLocalSelected && (
                         <div className="flex flex-wrap items-center gap-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-[11px] text-white/80">
                           <label
                             className="inline-flex items-center gap-1.5 cursor-pointer select-none"
@@ -2746,7 +3043,7 @@ export function PhotoStudio({
                       )}
 
                       {/* Qwen Text Auto-Mask Input (when Brush Mask is not set) */}
-                      {localModel === "qwen-2.1-turbo" && !localMaskDataUrl && (
+                      {qwenLocalSelected && !localMaskDataUrl && (
                         <div className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-lg bg-indigo-500/10 border border-indigo-500/20 px-3 py-2">
                           <span className="text-[11px] font-medium text-indigo-300 shrink-0">
                             🎯 Text Auto-Mask:
@@ -3196,7 +3493,9 @@ export function PhotoStudio({
                         />
                         <span className="absolute top-1.5 left-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-white">
                           {item.engine === "cloud_ai"
-                            ? "🍌 Nano Banana"
+                            ? item.cloudAiModel && isCloudflareModel(item.cloudAiModel)
+                              ? `☁️ ${formatCloudModelLabel(item.cloudAiModel)}`
+                              : "🍌 Nano Banana"
                             : item.engine === "local"
                               ? "♾️ Local"
                               : "⚡ Layers"}
@@ -3288,7 +3587,9 @@ export function PhotoStudio({
                   <p className="text-xs text-white/65">
                     {localLastPrompt
                       ? `Last scene: "${localLastPrompt}"`
-                      : "Powered by Gemini Nano Banana for realistic multi-photo scenes, natural anatomy, and sharp facial likeness."}
+                      : isSelectedCfModel
+                        ? "Free Cloudflare Workers AI (10,000 Neurons/day, no card) running FLUX.2 32B & 9B multi-reference editing."
+                        : "Powered by Gemini Nano Banana for realistic multi-photo scenes, natural anatomy, and sharp facial likeness."}
                   </p>
                   <div className="flex items-center justify-between rounded-lg bg-black/35 border border-white/10 px-2.5 py-1.5 text-[11px]">
                     <span className="text-white/55">Route</span>
@@ -3428,9 +3729,7 @@ export function PhotoStudio({
                       Local MLX Session
                     </span>
                     <span className="text-[10px] text-white/50">
-                      {localModel === "flux2-klein-4b"
-                        ? "FLUX.2 Klein 4B"
-                        : "Qwen 2.1 Turbo"}
+                      {LOCAL_MODEL_LABELS[localModel]}
                     </span>
                   </div>
                   <p className="text-xs text-white/65">

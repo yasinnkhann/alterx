@@ -56,18 +56,23 @@ import {
   compileMultiPhotoPrompt,
   compileMultiPhotoRefinePrompt,
   defaultSubjectLabel,
+  isQwenLocalModel,
   MAX_EXTRA_CAST_PHOTOS,
 } from "../lib/multi-photo";
 import {
   buildSubjectsList,
   checkCloudComposeStatus,
+  clearStoredCloudflareCredentials,
   clearStoredGeminiKey,
   CloudComposeError,
   compileCloudComposePrompt,
   compileCloudRefinePrompt,
   formatCloudModelLabel,
+  isCloudflareModel,
+  readStoredCloudflareCredentials,
   readStoredGeminiKey,
   runCloudComposeRequest,
+  saveStoredCloudflareCredentials,
   saveStoredGeminiKey,
 } from "../lib/cloud-compose";
 
@@ -102,16 +107,21 @@ export function useStudio() {
   const [activeSamplePrompts, setActiveSamplePrompts] = useState<string[]>([]);
   const [promotingToCloud, setPromotingToCloud] = useState<boolean>(false);
 
-  // Engine, Cloud Multi-Photo AI (Nano Banana), & Local Mac AI health
+  // Engine, Cloud Multi-Photo AI (Cloudflare Free FLUX.2 & Gemini Nano Banana), & Local Mac AI health
   const [engine, setEngine] = useState<EditEngine>("cloud");
   const [cloudAiStatus, setCloudAiStatus] = useState<CloudAiStatus | null>(null);
-  const [cloudAiModel, setCloudAiModel] = useState<CloudAiModelId>(
-    "gemini-nano-banana-2.1",
-  );
+  const [cloudAiModel, setCloudAiModel] =
+    useState<CloudAiModelId>("cf-flux-2-dev");
   const [cloudAiImageSize, setCloudAiImageSize] =
     useState<CloudImageSize>("1K");
   const [cloudAiByokKey, setCloudAiByokKey] = useState<string>(() =>
     readStoredGeminiKey(),
+  );
+  const [cloudAiCfAccountId, setCloudAiCfAccountId] = useState<string>(
+    () => readStoredCloudflareCredentials().accountId,
+  );
+  const [cloudAiCfApiToken, setCloudAiCfApiToken] = useState<string>(
+    () => readStoredCloudflareCredentials().apiToken,
   );
   const [cloudAiJob, setCloudAiJob] = useState<CloudAiJobState | null>(null);
   const [cloudAiLastProvider, setCloudAiLastProvider] =
@@ -273,6 +283,23 @@ export function useStudio() {
     setCloudAiByokKey("");
   }, []);
 
+  const saveCloudAiCfCredentials = useCallback(
+    (accountId: string, apiToken: string) => {
+      const cleanId = accountId.trim();
+      const cleanToken = apiToken.trim();
+      saveStoredCloudflareCredentials(cleanId, cleanToken);
+      setCloudAiCfAccountId(cleanId);
+      setCloudAiCfApiToken(cleanToken);
+    },
+    [],
+  );
+
+  const clearCloudAiCfCredentials = useCallback(() => {
+    clearStoredCloudflareCredentials();
+    setCloudAiCfAccountId("");
+    setCloudAiCfApiToken("");
+  }, []);
+
   useEffect(() => {
     let active = true;
     checkCloudComposeStatus().then((status) => {
@@ -412,9 +439,13 @@ export function useStudio() {
     setActiveFilter("none");
     setMicroTuning(DEFAULT_MICRO_TUNING);
     setHistory([]);
-    // Default multi-photo sessions to frontier Cloud AI (Nano Banana) when available,
-    // while keeping Local Mac AI ($0) 1 click away!
-    const cloudReady = Boolean(cloudAiStatus?.serverConfigured || cloudAiByokKey);
+    // Default multi-photo sessions to Cloud AI if Free Cloudflare or Gemini BYOK is configured,
+    // otherwise Local Mac AI ($0) when connected, or Cloud AI for zero-card web visitors.
+    const cfReady = Boolean(
+      cloudAiStatus?.hasCloudflareServer ||
+        (cloudAiCfAccountId.trim() && cloudAiCfApiToken.trim()),
+    );
+    const cloudReady = cfReady || Boolean(cloudAiByokKey.trim());
     setEngine(cloudReady || !localHealth?.ok ? "cloud_ai" : "local");
     setUploadStatus("success");
     setUploadError(null);
@@ -523,7 +554,11 @@ export function useStudio() {
     setActiveFilter("none");
     setMicroTuning(DEFAULT_MICRO_TUNING);
     setHistory([]);
-    const cloudReady = Boolean(cloudAiStatus?.serverConfigured || cloudAiByokKey);
+    const cfReady = Boolean(
+      cloudAiStatus?.hasCloudflareServer ||
+        (cloudAiCfAccountId.trim() && cloudAiCfApiToken.trim()),
+    );
+    const cloudReady = cfReady || Boolean(cloudAiByokKey.trim());
     setEngine(cloudReady || !localHealth?.ok ? "cloud_ai" : "local");
     setUploadStatus("success");
     setUploadError(null);
@@ -553,8 +588,10 @@ export function useStudio() {
   const saveLocalBrushMask = (maskDataUrl: string, previewDataUrl: string) => {
     setLocalMaskDataUrl(maskDataUrl);
     setLocalMaskPreviewUrl(previewDataUrl);
-    // Brush masking is supported by Qwen 2.1 Turbo — auto-select it so it works immediately
-    setLocalModel("qwen-2.1-turbo");
+    // Brush masking is supported by Qwen 2.1 Base & Turbo
+    if (!isQwenLocalModel(localModel)) {
+      setLocalModel("qwen-2.1-turbo");
+    }
   };
 
   const clearLocalBrushMask = () => {
@@ -862,8 +899,9 @@ export function useStudio() {
             ? compileMultiPhotoRefinePrompt(opts.prompt, 1, localModel)
             : opts.prompt;
 
+      const qwenSelected = isQwenLocalModel(localModel);
       const resolvedStrength =
-        opts.operation === "edit" && localModel === "qwen-2.1-turbo"
+        opts.operation === "edit" && qwenSelected
           ? includeCastRefs && !localMaskDataUrl
             ? 1.0
             : includeRefineAnchor && !localMaskDataUrl && localStrength >= 0.99
@@ -881,9 +919,7 @@ export function useStudio() {
             ? [primaryAnchorUrl]
             : undefined,
         maskDataUrl:
-          opts.operation === "edit" &&
-          localModel === "qwen-2.1-turbo" &&
-          localMaskDataUrl
+          opts.operation === "edit" && qwenSelected && localMaskDataUrl
             ? localMaskDataUrl
             : undefined,
         prompt: compiledPrompt,
@@ -896,7 +932,7 @@ export function useStudio() {
         autoMask:
           opts.operation === "edit" &&
           !hasExtraRefs &&
-          localModel === "qwen-2.1-turbo" &&
+          qwenSelected &&
           !localMaskDataUrl &&
           effectiveAutoMask.trim()
             ? effectiveAutoMask.trim()
@@ -923,12 +959,12 @@ export function useStudio() {
         enhancePrompt:
           opts.operation === "edit" &&
           !hasExtraRefs &&
-          localModel === "qwen-2.1-turbo" &&
+          qwenSelected &&
           localEnhancePrompt,
         verify:
           opts.operation === "edit" &&
           !hasExtraRefs &&
-          localModel === "qwen-2.1-turbo" &&
+          qwenSelected &&
           localVerify,
         upscaleFactor: opts.upscaleFactor,
       });
@@ -1177,9 +1213,11 @@ export function useStudio() {
     }
 
     const effectiveAspectRatio = opts.overrideAspectRatio ?? localAspectRatio;
-    const isMultiPhoto = opts.useCastReferences && imageSources.length > 1;
+    const isCf = isCloudflareModel(cloudAiModel);
+    const boundedSources = isCf ? imageSources.slice(0, 4) : imageSources;
+    const isMultiPhoto = opts.useCastReferences && boundedSources.length > 1;
     const anchorCount = opts.refineWithCastAnchor
-      ? Math.max(0, imageSources.length - 1)
+      ? Math.max(0, boundedSources.length - 1)
       : 0;
 
     const compiledPrompt = opts.refineWithCastAnchor
@@ -1187,6 +1225,7 @@ export function useStudio() {
           rawPrompt: opts.prompt,
           anchorCount,
           styleMode: localStyleMode,
+          zeroIndexed: isCf,
         })
       : compileCloudComposePrompt({
           rawPrompt: opts.prompt,
@@ -1197,6 +1236,7 @@ export function useStudio() {
           grouping: localCastGrouping,
           styleMode: localStyleMode,
           isMultiPhoto,
+          zeroIndexed: isCf,
         });
 
     setEngine("cloud_ai");
@@ -1242,8 +1282,10 @@ export function useStudio() {
         model: cloudAiModel,
         aspectRatio: effectiveAspectRatio,
         imageSize: cloudAiImageSize,
-        imageSources,
+        imageSources: boundedSources,
         byokApiKey: cloudAiByokKey || undefined,
+        cfAccountId: cloudAiCfAccountId || undefined,
+        cfApiToken: cloudAiCfApiToken || undefined,
         signal: controller.signal,
       });
 
@@ -1385,8 +1427,11 @@ export function useStudio() {
     setLocalLastPrompt(item.prompt || "");
     setLocalLastOperation(item.operation || "edit");
     if (
-      item.model === "flux2-klein-4b" ||
-      item.model === "qwen-2.1-turbo"
+      item.model === "flux3-image-klein" ||
+      item.model === "qwen-2.1" ||
+      item.model === "qwen-2.1-turbo" ||
+      item.model === "flux2-klein-9b" ||
+      item.model === "flux2-klein-4b"
     ) {
       setLocalModel(item.model);
     }
@@ -1584,6 +1629,10 @@ export function useStudio() {
     cloudAiByokKey,
     saveCloudAiByokKey,
     clearCloudAiByokKey,
+    cloudAiCfAccountId,
+    cloudAiCfApiToken,
+    saveCloudAiCfCredentials,
+    clearCloudAiCfCredentials,
     cloudAiJob,
     cloudAiLastProvider,
     isCloudAiGenerating,

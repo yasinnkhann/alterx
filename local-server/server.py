@@ -115,31 +115,97 @@ ACTIVE_PROCESSES: dict[str, subprocess.Popen[str]] = {}
 GEN_SEMAPHORE = threading.Semaphore(1)  # Serialize MLX GPU runs so 16GB RAM never thrashes
 
 LOCAL_MODELS = {
-    "flux2-klein-4b": {
-        "id": "flux2-klein-4b",
-        "name": "FLUX.2 Klein 4B (Fast)",
-        "description": "Fast 4-step local editing & multi-photo compositing (~20-60s on M1 Pro)",
-        "binary": "mflux-generate-flux2-edit",
-        "default_steps": 4,
+    "flux3-image-klein": {
+        "id": "flux3-image-klein",
+        "name": "FLUX.3 Klein (New · Best Realism)",
+        "description": "Latest FLUX 3 architecture (16 steps, 1-10 ref photos, ~5.3GB 4-bit — free HF license accept once)",
+        "binary": "mflux-generate-flux3-edit",
+        "cli_model": "flux3-image-klein",
+        "family": "flux3",
+        "hf_repo": "black-forest-labs/flux-3-image-klein",
+        "gated": True,
+        "default_steps": 16,
         "supports_auto_mask": False,
         "supports_brush_mask": False,
         "supports_verify": False,
         "supports_strength": False,
         "supports_multi_image": True,
+        "supports_negative_prompt": False,
+    },
+    "qwen-2.1": {
+        "id": "qwen-2.1",
+        "name": "Qwen 2.1 Base (Full CFG · No Login)",
+        "description": "Undistilled 20-step Qwen 2.1 with real CFG & negative prompts — more natural skin & expressions (ungated, ~2-3 min)",
+        "binary": "mflux-generate-qwen-2.1-edit",
+        "cli_model": "qwen-image-2.1",
+        "family": "qwen",
+        "hf_repo": "Qwen/Qwen-Image-2.1",
+        "gated": False,
+        "default_steps": 20,
+        "supports_auto_mask": True,
+        "supports_brush_mask": True,
+        "supports_verify": True,
+        "supports_strength": True,
+        "supports_multi_image": True,
+        "supports_negative_prompt": True,
     },
     "qwen-2.1-turbo": {
         "id": "qwen-2.1-turbo",
-        "name": "Qwen Image 2.1 Turbo (Max Accuracy)",
-        "description": "High-accuracy editing with brush masking, Auto-Mask, multi-photo refs & AI verify (~1-2 min)",
+        "name": "Qwen 2.1 Turbo (Fast · Multi-Photo)",
+        "description": "Fast 8-step editing with brush masking, Auto-Mask & multi-photo refs (~1-2 min)",
         "binary": "mflux-generate-qwen-2.1-edit",
+        "cli_model": "qwen-image-2.1-turbo",
+        "family": "qwen_turbo",
+        "hf_repo": "Qwen/Qwen-Image-2.1-Turbo",
+        "gated": False,
         "default_steps": 8,
         "supports_auto_mask": True,
         "supports_brush_mask": True,
         "supports_verify": True,
         "supports_strength": True,
         "supports_multi_image": True,
+        "supports_negative_prompt": False,
+    },
+    "flux2-klein-9b": {
+        "id": "flux2-klein-9b",
+        "name": "FLUX.2 Klein 9B (9B · Multi-Photo)",
+        "description": "Larger 9B 4-step FLUX.2 model with sharper faces & poses (~7GB 4-bit — free HF license accept once)",
+        "binary": "mflux-generate-flux2-edit",
+        "cli_model": "flux2-klein-9b",
+        "family": "flux2",
+        "hf_repo": "black-forest-labs/FLUX.2-klein-9B",
+        "gated": True,
+        "default_steps": 4,
+        "supports_auto_mask": False,
+        "supports_brush_mask": False,
+        "supports_verify": False,
+        "supports_strength": False,
+        "supports_multi_image": True,
+        "supports_negative_prompt": False,
+    },
+    "flux2-klein-4b": {
+        "id": "flux2-klein-4b",
+        "name": "FLUX.2 Klein 4B (Fastest)",
+        "description": "Fastest 4-step local editing & multi-photo drafts (~20-60s on M1 Pro)",
+        "binary": "mflux-generate-flux2-edit",
+        "cli_model": "flux2-klein-4b",
+        "family": "flux2",
+        "hf_repo": "black-forest-labs/FLUX.2-klein-4B",
+        "gated": False,
+        "default_steps": 4,
+        "supports_auto_mask": False,
+        "supports_brush_mask": False,
+        "supports_verify": False,
+        "supports_strength": False,
+        "supports_multi_image": True,
+        "supports_negative_prompt": False,
     },
 }
+
+DEFAULT_REALISM_NEGATIVE_PROMPT = (
+    "plastic skin, overly smooth airbrushed skin, synthetic CGI sheen, "
+    "uncanny frozen smile, distorted hands, extra fingers, melted limbs, watermark"
+)
 
 PORTRAIT_DRIVING_PRESETS: list[dict[str, str]] = [
     {
@@ -176,12 +242,26 @@ PORTRAIT_DRIVING_PRESETS: list[dict[str, str]] = [
 
 STYLE_DIRECTIVES: dict[str, str] = {
     "candid": "Raw unretouched candid photograph shot on a 35mm camera, authentic skin pores and natural skin texture, realistic clothing folds and anatomy, natural ambient lighting, subtle grain, no airbrushing or CGI sheen.",
+    "couple": "Authentic candid couple photograph captured on 35mm film, natural unposed chemistry and realistic relative body proportions, genuine unforced facial expressions matching the moment, real unretouched skin texture and pores, coherent ambient lighting and contact shadows, zero plastic AI sheen.",
     "identity": "Strictly preserve the subject's exact facial geometry, natural skin texture, eye shape, and identity.",
     "portrait": "Shot on 85mm f/1.4 prime lens, natural soft key lighting, crisp catchlights, editorial portrait photography.",
     "cinematic": "Anamorphic 35mm cinematic film still, subtle halation, rich natural shadows, volumetric depth, realistic color grading.",
     "storyboard": "Clean cinematic storyboard illustration frame, expressive ink lines, balanced visual storytelling composition.",
     "illustration": "High-craft digital concept art illustration, painterly brushwork, cohesive lighting and rich detail.",
 }
+
+
+def is_hf_repo_cached(hf_repo: str) -> bool:
+    slug = "models--" + hf_repo.replace("/", "--")
+    return (HF_HUB_DIR / slug).exists()
+
+
+def is_hf_logged_in() -> bool:
+    return bool(
+        os.environ.get("HF_TOKEN")
+        or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+        or (Path.home() / ".cache" / "huggingface" / "token").exists()
+    )
 
 TQDM_PROGRESS_RE = re.compile(
     r"(\d{1,3})%\|[^|]*\|\s*(\d+)/(\d+)\s*\[[^\]]*<([^,\]]+)"
@@ -1026,11 +1106,8 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                 out_dims = compute_output_dimensions(resolution, aspect_ratio)
 
                 steps = int(payload.get("steps") or spec["default_steps"])
-                cli_model = (
-                    "flux2-klein-4b"
-                    if model_id == "flux2-klein-4b"
-                    else "qwen-image-2.1-turbo"
-                )
+                cli_model = str(spec["cli_model"])
+                family = str(spec["family"])
                 cmd = [
                     binary,
                     "--model",
@@ -1038,6 +1115,8 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                     "--quantize",
                     str(quantize),
                     "--low-ram",
+                    "--compute-precision",
+                    "float16",
                     "--image-paths",
                     *image_paths_args,
                     "--prompt",
@@ -1050,8 +1129,12 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                     str(output_path),
                 ]
 
-                if negative_prompt and model_id != "flux2-klein-4b" and "turbo" not in cli_model:
-                    cmd.extend(["--negative-prompt", negative_prompt])
+                effective_negative = negative_prompt
+                if family == "qwen" and not effective_negative:
+                    effective_negative = DEFAULT_REALISM_NEGATIVE_PROMPT
+
+                if effective_negative and spec.get("supports_negative_prompt"):
+                    cmd.extend(["--negative-prompt", effective_negative])
 
                 if lora_path:
                     scale_str = "1.0"
@@ -1062,18 +1145,24 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
                             pass
                     cmd.extend(["--lora", lora_path, scale_str])
 
-                if model_id == "flux2-klein-4b":
+                if family == "flux2":
                     cmd.append("--small-decoder")
                     if out_dims:
                         cmd.extend(["--width", str(out_dims[0]), "--height", str(out_dims[1])])
                     elif resolution:
                         cmd.extend(["--width", str(resolution), "--height", str(resolution)])
+                elif family == "flux3":
+                    if out_dims:
+                        cmd.extend(["--width", str(out_dims[0]), "--height", str(out_dims[1])])
+                    elif resolution:
+                        cmd.extend(["--width", str(resolution), "--height", str(resolution)])
                 else:
+                    # Qwen 2.1 Base (full CFG) & Qwen 2.1 Turbo
                     cmd.extend(["--output-resolution", str(resolution)])
                     if out_dims:
                         cmd.extend(["--width", str(out_dims[0]), "--height", str(out_dims[1])])
-                    if negative_prompt and "turbo" not in cli_model:
-                        cmd.extend(["--guidance", "2.5"])
+                    if family == "qwen":
+                        cmd.extend(["--guidance", "3.0", "--use-step-cache"])
 
                     if mask_data_url and isinstance(mask_data_url, str) and "," in mask_data_url:
                         mask_path = TMP_DIR / f"{job_id}_mask.png"
@@ -1113,7 +1202,32 @@ def run_mflux_job(job_id: str, payload: dict[str, Any]) -> None:
 
             if ret != 0 or not output_path.exists():
                 with JOBS_LOCK:
-                    tail = " | ".join(job["logs"][-5:])
+                    tail = " | ".join(job["logs"][-6:])
+                lower_tail = tail.lower()
+                if (
+                    operation == "edit"
+                    and model_id in LOCAL_MODELS
+                    and LOCAL_MODELS[model_id].get("gated")
+                    and any(
+                        tok in lower_tail
+                        for tok in (
+                            "401",
+                            "403",
+                            "gated",
+                            "authorized",
+                            "access to model",
+                            "token",
+                            "repository not found",
+                        )
+                    )
+                ):
+                    repo = LOCAL_MODELS[model_id]["hf_repo"]
+                    raise RuntimeError(
+                        f"{LOCAL_MODELS[model_id]['name']} requires a free Hugging Face license click (no credit card): "
+                        f"1) Click Agree at https://huggingface.co/{repo}  "
+                        f"2) Run 'hf auth login' in Terminal once, then retry. "
+                        f"(Or use Qwen 2.1 Base — zero login needed!)"
+                    )
                 raise RuntimeError(f"mflux exited with code {ret}. {tail}")
 
             out_bytes = output_path.read_bytes()
@@ -2668,12 +2782,18 @@ class StudioHandler(BaseHTTPRequestHandler):
                         "name": spec["name"],
                         "description": spec["description"],
                         "installed": find_binary(spec["binary"]) is not None,
+                        "cached": is_hf_repo_cached(spec["hf_repo"]),
+                        "gated": bool(spec.get("gated", False)),
+                        "hfRepo": spec["hf_repo"],
                         "defaultSteps": spec["default_steps"],
                         "supportsAutoMask": spec["supports_auto_mask"],
                         "supportsBrushMask": spec["supports_brush_mask"],
                         "supportsVerify": spec["supports_verify"],
                         "supportsStrength": spec["supports_strength"],
                         "supportsMultiImage": spec["supports_multi_image"],
+                        "supportsNegativePrompt": bool(
+                            spec.get("supports_negative_prompt", False)
+                        ),
                     }
                 )
             ollama_ok, ollama_models = check_ollama()
@@ -2688,6 +2808,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "galleryDir": str(GALLERY_DIR),
                     "galleryCount": count_gallery_items(),
                     "autoStartInstalled": any(p.exists() for p in LAUNCH_AGENT_PLISTS),
+                    "hfLoggedIn": is_hf_logged_in(),
                     "ollama": {"connected": ollama_ok, "models": ollama_models},
                     "busy": len(ACTIVE_PROCESSES) > 0,
                     "video": get_video_capabilities(),

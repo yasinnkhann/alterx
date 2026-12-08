@@ -89,8 +89,12 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+export function isQwenLocalModel(model: LocalModelId): boolean {
+  return model === "qwen-2.1" || model === "qwen-2.1-turbo";
+}
+
 function imageToken(index: number, model: LocalModelId): string {
-  return model === "qwen-2.1-turbo" ? `<image${index}>` : `image ${index}`;
+  return isQwenLocalModel(model) ? `<image${index}>` : `image ${index}`;
 }
 
 function formatTokenList(indices: number[], model: LocalModelId): string {
@@ -218,11 +222,11 @@ export function compileMultiPhotoPrompt(
     );
     if (plainRe.test(compiled)) {
       referencedIndices.add(subj.index);
-      if (model === "qwen-2.1-turbo") {
+      if (isQwenLocalModel(model)) {
         compiled = compiled.replace(plainRe, `<image${subj.index}>`);
       }
     }
-    if (model === "qwen-2.1-turbo" && compiled.includes(`<image${subj.index}>`)) {
+    if (isQwenLocalModel(model) && compiled.includes(`<image${subj.index}>`)) {
       referencedIndices.add(subj.index);
     }
   }
