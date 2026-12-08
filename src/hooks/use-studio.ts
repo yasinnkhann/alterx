@@ -5,7 +5,6 @@ import type {
   CloudAiModelId,
   CloudAiProvider,
   CloudAiStatus,
-  CloudImageSize,
   CloudinaryUploadResult,
   EditEngine,
   EditHistoryItem,
@@ -63,17 +62,13 @@ import {
   buildSubjectsList,
   checkCloudComposeStatus,
   clearStoredCloudflareCredentials,
-  clearStoredGeminiKey,
   CloudComposeError,
   compileCloudComposePrompt,
   compileCloudRefinePrompt,
   formatCloudModelLabel,
-  isCloudflareModel,
   readStoredCloudflareCredentials,
-  readStoredGeminiKey,
   runCloudComposeRequest,
   saveStoredCloudflareCredentials,
-  saveStoredGeminiKey,
 } from "../lib/cloud-compose";
 
 const DEFAULT_PAGE_TITLE = "Alterx";
@@ -107,16 +102,11 @@ export function useStudio() {
   const [activeSamplePrompts, setActiveSamplePrompts] = useState<string[]>([]);
   const [promotingToCloud, setPromotingToCloud] = useState<boolean>(false);
 
-  // Engine, Cloud Multi-Photo AI (Cloudflare Free FLUX.2 & Gemini Nano Banana), & Local Mac AI health
+  // Engine, Free Cloud Multi-Photo AI (Cloudflare FLUX.2), & Local Mac AI health
   const [engine, setEngine] = useState<EditEngine>("cloud");
   const [cloudAiStatus, setCloudAiStatus] = useState<CloudAiStatus | null>(null);
   const [cloudAiModel, setCloudAiModel] =
     useState<CloudAiModelId>("cf-flux-2-dev");
-  const [cloudAiImageSize, setCloudAiImageSize] =
-    useState<CloudImageSize>("1K");
-  const [cloudAiByokKey, setCloudAiByokKey] = useState<string>(() =>
-    readStoredGeminiKey(),
-  );
   const [cloudAiCfAccountId, setCloudAiCfAccountId] = useState<string>(
     () => readStoredCloudflareCredentials().accountId,
   );
@@ -272,17 +262,6 @@ export function useStudio() {
     return status;
   }, []);
 
-  const saveCloudAiByokKey = useCallback((key: string) => {
-    const clean = key.trim();
-    saveStoredGeminiKey(clean);
-    setCloudAiByokKey(clean);
-  }, []);
-
-  const clearCloudAiByokKey = useCallback(() => {
-    clearStoredGeminiKey();
-    setCloudAiByokKey("");
-  }, []);
-
   const saveCloudAiCfCredentials = useCallback(
     (accountId: string, apiToken: string) => {
       const cleanId = accountId.trim();
@@ -408,7 +387,7 @@ export function useStudio() {
     setUploadError(null);
   };
 
-  /** Opens 2–6 uploaded photos straight into the Multi-Photo Scene Composer (Cloud Nano Banana by default, with 1-click Local Mac AI toggle) */
+  /** Opens 2–6 uploaded photos straight into the Multi-Photo Scene Composer */
   const handleMultiPhotoUpload = (
     photos: Array<{ dataUrl: string; name: string }>,
   ) => {
@@ -439,14 +418,12 @@ export function useStudio() {
     setActiveFilter("none");
     setMicroTuning(DEFAULT_MICRO_TUNING);
     setHistory([]);
-    // Default multi-photo sessions to Cloud AI if Free Cloudflare or Gemini BYOK is configured,
-    // otherwise Local Mac AI ($0) when connected, or Cloud AI for zero-card web visitors.
+    // Default multi-photo sessions to Free Cloudflare Cloud AI if configured or when Local Mac AI isn't running
     const cfReady = Boolean(
       cloudAiStatus?.hasCloudflareServer ||
         (cloudAiCfAccountId.trim() && cloudAiCfApiToken.trim()),
     );
-    const cloudReady = cfReady || Boolean(cloudAiByokKey.trim());
-    setEngine(cloudReady || !localHealth?.ok ? "cloud_ai" : "local");
+    setEngine(cfReady || !localHealth?.ok ? "cloud_ai" : "local");
     setUploadStatus("success");
     setUploadError(null);
   };
@@ -558,8 +535,7 @@ export function useStudio() {
       cloudAiStatus?.hasCloudflareServer ||
         (cloudAiCfAccountId.trim() && cloudAiCfApiToken.trim()),
     );
-    const cloudReady = cfReady || Boolean(cloudAiByokKey.trim());
-    setEngine(cloudReady || !localHealth?.ok ? "cloud_ai" : "local");
+    setEngine(cfReady || !localHealth?.ok ? "cloud_ai" : "local");
     setUploadStatus("success");
     setUploadError(null);
   };
@@ -1169,7 +1145,7 @@ export function useStudio() {
     setLocalJob(null);
   };
 
-  // --- CLOUD MULTI-PHOTO AI (GEMINI NANO BANANA 2.1 / PRO) ---
+  // --- CLOUD MULTI-PHOTO AI (FREE CLOUDFLARE WORKERS AI FLUX.2) ---
   const cancelCloudAiJob = useCallback(() => {
     cloudAiAbortRef.current?.abort();
     cloudAiAbortRef.current = null;
@@ -1213,8 +1189,7 @@ export function useStudio() {
     }
 
     const effectiveAspectRatio = opts.overrideAspectRatio ?? localAspectRatio;
-    const isCf = isCloudflareModel(cloudAiModel);
-    const boundedSources = isCf ? imageSources.slice(0, 4) : imageSources;
+    const boundedSources = imageSources.slice(0, 4);
     const isMultiPhoto = opts.useCastReferences && boundedSources.length > 1;
     const anchorCount = opts.refineWithCastAnchor
       ? Math.max(0, boundedSources.length - 1)
@@ -1225,7 +1200,6 @@ export function useStudio() {
           rawPrompt: opts.prompt,
           anchorCount,
           styleMode: localStyleMode,
-          zeroIndexed: isCf,
         })
       : compileCloudComposePrompt({
           rawPrompt: opts.prompt,
@@ -1236,7 +1210,6 @@ export function useStudio() {
           grouping: localCastGrouping,
           styleMode: localStyleMode,
           isMultiPhoto,
-          zeroIndexed: isCf,
         });
 
     setEngine("cloud_ai");
@@ -1253,8 +1226,8 @@ export function useStudio() {
       model: cloudAiModel,
       elapsed: 0,
       stage:
-        imageSources.length > 1
-          ? `Sending ${imageSources.length} photos to ${modelLabel}...`
+        boundedSources.length > 1
+          ? `Sending ${boundedSources.length} photos to ${modelLabel}...`
           : `Generating with ${modelLabel}...`,
     });
 
@@ -1267,8 +1240,8 @@ export function useStudio() {
               elapsed: elapsedSec,
               stage:
                 elapsedSec < 2
-                  ? imageSources.length > 1
-                    ? `Preparing ${imageSources.length} reference photos...`
+                  ? boundedSources.length > 1
+                    ? `Preparing ${boundedSources.length} reference photos...`
                     : `Sending photo to ${modelLabel}...`
                   : `${modelLabel} is rendering natural lighting, anatomy & likeness...`,
             }
@@ -1281,9 +1254,7 @@ export function useStudio() {
         prompt: compiledPrompt,
         model: cloudAiModel,
         aspectRatio: effectiveAspectRatio,
-        imageSize: cloudAiImageSize,
         imageSources: boundedSources,
-        byokApiKey: cloudAiByokKey || undefined,
         cfAccountId: cloudAiCfAccountId || undefined,
         cfApiToken: cloudAiCfApiToken || undefined,
         signal: controller.signal,
@@ -1624,11 +1595,6 @@ export function useStudio() {
     refreshCloudAiStatus,
     cloudAiModel,
     setCloudAiModel,
-    cloudAiImageSize,
-    setCloudAiImageSize,
-    cloudAiByokKey,
-    saveCloudAiByokKey,
-    clearCloudAiByokKey,
     cloudAiCfAccountId,
     cloudAiCfApiToken,
     saveCloudAiCfCredentials,

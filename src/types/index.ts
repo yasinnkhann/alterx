@@ -18,32 +18,15 @@ export type StudioMode = "photo" | "motion";
 
 export type EditEngine = "cloud_ai" | "local" | "cloud";
 
-export type CloudAiModelId =
-  | "cf-flux-2-dev"
-  | "cf-flux-2-klein-9b"
-  | "gemini-nano-banana-2.1"
-  | "gemini-3-pro-image";
+export type CloudAiModelId = "cf-flux-2-dev" | "cf-flux-2-klein-9b";
 
-export type CloudImageSize = "1K" | "2K";
-
-export type CloudAiProvider =
-  | "cloudflare-byok"
-  | "cloudflare-server"
-  | "vercel-ai-gateway"
-  | "gemini-direct"
-  | "gemini-byok";
+export type CloudAiProvider = "cloudflare-byok" | "cloudflare-server";
 
 export interface CloudAiStatus {
   ok: boolean;
   serverConfigured: boolean;
-  defaultProvider:
-    | "cloudflare-server"
-    | "vercel-ai-gateway"
-    | "gemini-direct"
-    | null;
+  defaultProvider: "cloudflare-server" | null;
   hasCloudflareServer?: boolean;
-  hasGatewayAuth: boolean;
-  hasDirectGeminiKey: boolean;
 }
 
 export interface CloudAiJobState {

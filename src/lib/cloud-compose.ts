@@ -2,7 +2,6 @@ import type {
   CloudAiModelId,
   CloudAiProvider,
   CloudAiStatus,
-  CloudImageSize,
   LocalAspectRatio,
   LocalCastGrouping,
   LocalStyleMode,
@@ -13,42 +12,8 @@ import {
   type CastSubjectDescriptor,
 } from "./multi-photo";
 
-const GEMINI_BYOK_STORAGE_KEY = "alterx_gemini_api_key";
 const CF_ACCOUNT_STORAGE_KEY = "alterx_cf_account_id";
 const CF_TOKEN_STORAGE_KEY = "alterx_cf_api_token";
-
-export function isCloudflareModel(model: CloudAiModelId): boolean {
-  return model === "cf-flux-2-dev" || model === "cf-flux-2-klein-9b";
-}
-
-export function readStoredGeminiKey(): string {
-  try {
-    return window.localStorage.getItem(GEMINI_BYOK_STORAGE_KEY)?.trim() || "";
-  } catch {
-    return "";
-  }
-}
-
-export function saveStoredGeminiKey(key: string): void {
-  try {
-    const clean = key.trim();
-    if (clean) {
-      window.localStorage.setItem(GEMINI_BYOK_STORAGE_KEY, clean);
-    } else {
-      window.localStorage.removeItem(GEMINI_BYOK_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore private browsing storage errors
-  }
-}
-
-export function clearStoredGeminiKey(): void {
-  try {
-    window.localStorage.removeItem(GEMINI_BYOK_STORAGE_KEY);
-  } catch {
-    // Ignore
-  }
-}
 
 export function readStoredCloudflareCredentials(): {
   accountId: string;
@@ -79,7 +44,7 @@ export function saveStoredCloudflareCredentials(
       window.localStorage.setItem(CF_TOKEN_STORAGE_KEY, cleanToken);
     else window.localStorage.removeItem(CF_TOKEN_STORAGE_KEY);
   } catch {
-    // Ignore
+    // Ignore private browsing storage errors
   }
 }
 
@@ -93,16 +58,9 @@ export function clearStoredCloudflareCredentials(): void {
 }
 
 export function formatCloudModelLabel(model: CloudAiModelId): string {
-  switch (model) {
-    case "cf-flux-2-dev":
-      return "FLUX.2 [dev] 32B";
-    case "cf-flux-2-klein-9b":
-      return "FLUX.2 Klein 9B";
-    case "gemini-3-pro-image":
-      return "Nano Banana Pro";
-    default:
-      return "Nano Banana 2.1";
-  }
+  return model === "cf-flux-2-klein-9b"
+    ? "FLUX.2 Klein 9B"
+    : "FLUX.2 [dev] 32B";
 }
 
 export function formatCloudProviderLabel(
@@ -110,20 +68,15 @@ export function formatCloudProviderLabel(
 ): string {
   if (provider === "cloudflare-byok") return "Cloudflare Free (Your Token)";
   if (provider === "cloudflare-server") return "Cloudflare Workers AI (Free)";
-  if (provider === "gemini-byok") return "Direct Gemini (Your Key)";
-  if (provider === "gemini-direct") return "Direct Gemini API";
-  if (provider === "vercel-ai-gateway") return "Vercel AI Gateway";
-  return "Cloud AI";
+  return "Cloudflare Workers AI (Free)";
 }
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function formatImageRefList(indices: number[], zeroIndexed: boolean): string {
-  const labels = indices.map((i) =>
-    zeroIndexed ? `image ${i - 1}` : `Image ${i}`,
-  );
+function formatImageRefList(indices: number[]): string {
+  const labels = indices.map((i) => `image ${i - 1}`);
   if (labels.length === 0) return "";
   if (labels.length === 1) return labels[0];
   if (labels.length === 2) return `${labels[0]} and ${labels[1]}`;
@@ -133,9 +86,8 @@ function formatImageRefList(indices: number[], zeroIndexed: boolean): string {
 function formatSubjectGroupNatural(
   indices: number[],
   afterPreposition: boolean,
-  zeroIndexed: boolean,
 ): string {
-  const list = formatImageRefList(indices, zeroIndexed);
+  const list = formatImageRefList(indices);
   if (afterPreposition) return list;
   if (indices.length === 1) return `the subject from ${list}`;
   return `the exact same person shown across ${list}`;
@@ -164,9 +116,7 @@ function getCloudStyleDirective(styleMode: LocalStyleMode): string {
 
 /**
  * Compile a natural-language multi-photo (or single-photo) prompt tailored for
- * Cloud AI models:
- * - Gemini Nano Banana uses 1-indexed ("Image 1", "Image 2")
- * - Cloudflare FLUX.2 uses 0-indexed ("image 0", "image 1") matching input_image_0..3
+ * Cloudflare Workers AI FLUX.2 (0-indexed: "image 0".."image 3" matching input_image_0..3).
  */
 export function compileCloudComposePrompt(opts: {
   rawPrompt: string;
@@ -174,24 +124,19 @@ export function compileCloudComposePrompt(opts: {
   grouping: LocalCastGrouping;
   styleMode: LocalStyleMode;
   isMultiPhoto: boolean;
-  zeroIndexed?: boolean;
 }): string {
   const trimmed = opts.rawPrompt.trim();
   if (!trimmed) return "";
 
-  const zeroIndexed = Boolean(opts.zeroIndexed);
   const styleSuffix = getCloudStyleDirective(opts.styleMode);
-  const effectiveSubjects = zeroIndexed
-    ? opts.subjects.slice(0, 4)
-    : opts.subjects;
+  const effectiveSubjects = opts.subjects.slice(0, 4);
 
   if (!opts.isMultiPhoto || effectiveSubjects.length <= 1) {
-    const firstImg = zeroIndexed ? "image 0" : "the attached photograph";
-    return `Edit ${firstImg} according to this request: ${trimmed}. Faithfully preserve the real subject's facial identity, hair, and natural skin texture unless the request asks to change them. ${styleSuffix}`;
+    return `Edit image 0 according to this request: ${trimmed}. Faithfully preserve the real subject's facial identity, hair, and natural skin texture unless the request asks to change them. ${styleSuffix}`;
   }
 
   const allIndices = effectiveSubjects.map((s) => s.index);
-  const allList = formatImageRefList(allIndices, zeroIndexed);
+  const allList = formatImageRefList(allIndices);
 
   if (opts.grouping === "same_couple") {
     const body = trimmed.replace(/@(?:couple|us|both)\b/gi, "the couple");
@@ -221,11 +166,7 @@ export function compileCloudComposePrompt(opts: {
     compiled = compiled.replace(tagRe, (_match, offset: number, full: string) => {
       grp.indices.forEach((i) => referencedIndices.add(i));
       const prefix = full.slice(Math.max(0, offset - 16), offset);
-      return formatSubjectGroupNatural(
-        grp.indices,
-        prepositionBefore.test(prefix),
-        zeroIndexed,
-      );
+      return formatSubjectGroupNatural(grp.indices, prepositionBefore.test(prefix));
     });
 
     if (grp.label.length >= 3) {
@@ -241,7 +182,6 @@ export function compileCloudComposePrompt(opts: {
           return formatSubjectGroupNatural(
             grp.indices,
             prepositionBefore.test(prefix),
-            zeroIndexed,
           );
         },
       );
@@ -261,7 +201,6 @@ export function compileCloudComposePrompt(opts: {
         return formatSubjectGroupNatural(
           [subj.index],
           prepositionBefore.test(prefix),
-          zeroIndexed,
         );
       },
     );
@@ -277,7 +216,7 @@ export function compileCloudComposePrompt(opts: {
       ? ` Note: ${multiAngleGroups
           .map(
             (g) =>
-              `${formatImageRefList(g.indices, zeroIndexed)} are multiple reference angles of the exact same person`,
+              `${formatImageRefList(g.indices)} are multiple reference angles of the exact same person`,
           )
           .join("; ")}.`
       : "";
@@ -288,7 +227,7 @@ export function compileCloudComposePrompt(opts: {
       core = `All ${effectiveSubjects.length} reference photos (${allList}) show the exact same subject from different angles. Generate a single authentic photograph: ${compiled}.`;
     } else {
       const groupDescriptions = groups
-        .map((g) => formatSubjectGroupNatural(g.indices, false, zeroIndexed))
+        .map((g) => formatSubjectGroupNatural(g.indices, false))
         .join(" and ");
       core = `Generate a single authentic photograph featuring ONLY these ${groups.length} subjects together — ${groupDescriptions}: ${compiled}.${groupingNote}`;
     }
@@ -300,41 +239,37 @@ export function compileCloudComposePrompt(opts: {
 }
 
 /**
- * Compile a refinement prompt for "Tweak Current Result" in Cloud AI.
+ * Compile a refinement prompt for "Tweak Current Result" in Cloudflare FLUX.2.
  */
 export function compileCloudRefinePrompt(opts: {
   rawPrompt: string;
   anchorCount: number;
   styleMode: LocalStyleMode;
-  zeroIndexed?: boolean;
 }): string {
   const trimmed = opts.rawPrompt.trim();
   if (!trimmed) return "";
 
-  const zeroIndexed = Boolean(opts.zeroIndexed);
-  const mainLabel = zeroIndexed ? "image 0" : "Image 1";
   const styleSuffix = getCloudStyleDirective(opts.styleMode);
   if (opts.anchorCount <= 0) {
-    return `Edit ${mainLabel} strictly preserving its existing scene, framing, outfits, and people while applying ONLY these changes: ${trimmed}. ${styleSuffix}`;
+    return `Edit image 0 strictly preserving its existing scene, framing, outfits, and people while applying ONLY these changes: ${trimmed}. ${styleSuffix}`;
   }
 
   const anchorIndices = Array.from(
     { length: opts.anchorCount },
     (_, i) => i + 2,
   );
-  const anchorList = formatImageRefList(anchorIndices, zeroIndexed);
-  return `Edit ONLY ${mainLabel} — keep its scene setting, camera framing, outfits, lighting, and overall pose intact while applying ONLY the requested changes: ${trimmed}. Use ${anchorList} STRICTLY as facial identity reference anchors so the real people's faces, eyes, hair, and natural skin texture stay faithful — do NOT revert the background, pose, outfits, or smiles back to ${anchorList}. ${styleSuffix}`;
+  const anchorList = formatImageRefList(anchorIndices);
+  return `Edit ONLY image 0 — keep its scene setting, camera framing, outfits, lighting, and overall pose intact while applying ONLY the requested changes: ${trimmed}. Use ${anchorList} STRICTLY as facial identity reference anchors so the real people's faces, eyes, hair, and natural skin texture stay faithful — do NOT revert the background, pose, outfits, or smiles back to ${anchorList}. ${styleSuffix}`;
 }
 
 /**
- * Downscale and JPEG-compress an image in the browser.
- * - Cloudflare FLUX.2 requires every input reference image to be <= 512px.
- * - Gemini Nano Banana accepts up to 1280px cleanly within Vercel's 4.5 MB cap.
+ * Downscale and JPEG-compress an image in the browser to <= 512px
+ * (required by Cloudflare Workers AI FLUX.2 input_image_0..3 fields).
  */
 export async function prepareImageForCloud(
   source: string,
-  maxEdge = 1280,
-  quality = 0.85,
+  maxEdge = 512,
+  quality = 0.88,
 ): Promise<{ dataUrl?: string; url?: string }> {
   const trimmed = source.trim();
   if (!trimmed) {
@@ -414,7 +349,6 @@ export interface CloudComposeResult {
   model: CloudAiModelId;
   provider: CloudAiProvider;
   elapsedMs: number;
-  interactionId?: string;
 }
 
 export class CloudComposeError extends Error {
@@ -433,37 +367,25 @@ export async function runCloudComposeRequest(opts: {
   prompt: string;
   model: CloudAiModelId;
   aspectRatio: LocalAspectRatio;
-  imageSize: CloudImageSize;
   imageSources: string[];
-  byokApiKey?: string;
   cfAccountId?: string;
   cfApiToken?: string;
   signal?: AbortSignal;
 }): Promise<CloudComposeResult> {
-  const isCf = isCloudflareModel(opts.model);
-  const sources = isCf ? opts.imageSources.slice(0, 4) : opts.imageSources;
-  const count = sources.length;
-
-  // Cloudflare FLUX.2 strictly requires every reference image to be <= 512x512px
-  const maxEdge = isCf ? 512 : count >= 4 ? 1024 : 1280;
-  const quality = isCf ? 0.88 : count >= 4 ? 0.82 : 0.85;
+  const sources = opts.imageSources.slice(0, 4);
 
   const preparedImages = await Promise.all(
-    sources.map((src) => prepareImageForCloud(src, maxEdge, quality)),
+    sources.map((src) => prepareImageForCloud(src, 512, 0.88)),
   );
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
-  if (isCf) {
-    if (opts.cfAccountId?.trim()) {
-      headers["x-cf-account-id"] = opts.cfAccountId.trim();
-    }
-    if (opts.cfApiToken?.trim()) {
-      headers["x-cf-api-token"] = opts.cfApiToken.trim();
-    }
-  } else if (opts.byokApiKey?.trim()) {
-    headers["x-gemini-api-key"] = opts.byokApiKey.trim();
+  if (opts.cfAccountId?.trim()) {
+    headers["x-cf-account-id"] = opts.cfAccountId.trim();
+  }
+  if (opts.cfApiToken?.trim()) {
+    headers["x-cf-api-token"] = opts.cfApiToken.trim();
   }
 
   const res = await fetch("/api/cloud-compose", {
@@ -474,7 +396,6 @@ export async function runCloudComposeRequest(opts: {
       prompt: opts.prompt,
       model: opts.model,
       aspectRatio: opts.aspectRatio,
-      imageSize: opts.imageSize,
       images: preparedImages,
     }),
   });
@@ -499,9 +420,8 @@ export async function runCloudComposeRequest(opts: {
     imageDataUrl: payload.imageDataUrl,
     mimeType: payload.mimeType || "image/jpeg",
     model: payload.model || opts.model,
-    provider: payload.provider || (isCf ? "cloudflare-byok" : "vercel-ai-gateway"),
+    provider: payload.provider || "cloudflare-byok",
     elapsedMs: payload.elapsedMs || 0,
-    interactionId: payload.interactionId,
   };
 }
 

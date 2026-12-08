@@ -296,11 +296,6 @@ export default function Home() {
           cloudAiStatus={studio.cloudAiStatus}
           cloudAiModel={studio.cloudAiModel}
           onCloudAiModelChange={studio.setCloudAiModel}
-          cloudAiImageSize={studio.cloudAiImageSize}
-          onCloudAiImageSizeChange={studio.setCloudAiImageSize}
-          cloudAiByokKey={studio.cloudAiByokKey}
-          onSaveCloudAiByokKey={studio.saveCloudAiByokKey}
-          onClearCloudAiByokKey={studio.clearCloudAiByokKey}
           cloudAiCfAccountId={studio.cloudAiCfAccountId}
           cloudAiCfApiToken={studio.cloudAiCfApiToken}
           onSaveCloudAiCfCredentials={studio.saveCloudAiCfCredentials}
